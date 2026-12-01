@@ -51,8 +51,8 @@ th{text-transform:none;letter-spacing:0;font-size:12.5px}
 @keyframes float{0%,100%{transform:translate3d(0,0,0)}50%{transform:translate3d(0,-10px,0)}}
 @keyframes orbit{from{transform:translate3d(-50%,-50%,0) rotate(0)}to{transform:translate3d(-50%,-50%,0) rotate(360deg)}}
 @keyframes windowFloat{
- 0%,100%{transform:translate3d(-50%,-50%,0) scale(var(--sc)) rotate(-4deg)}
- 50%{transform:translate3d(-50%,calc(-50% - 14px),0) scale(var(--sc)) rotate(-2.5deg)}
+ 0%,100%{transform:translate3d(-50%,-50%,0) translateY(0) scale(var(--sc)) rotate(-4deg)}
+ 50%{transform:translate3d(-50%,-50%,0) translateY(-14px) scale(var(--sc)) rotate(-2.5deg)}
 }
 @keyframes chipFloatOne{0%,100%{transform:translate3d(0,0,0) rotate(-8deg)}50%{transform:translate3d(0,-14px,0) rotate(-6deg)}}
 @keyframes chipFloatTwo{0%,100%{transform:translate3d(0,0,0) rotate(7deg)}50%{transform:translate3d(0,-16px,0) rotate(5deg)}}
@@ -212,4 +212,21 @@ tr td{transition:background-color .14s}
 @media (max-width:640px){.hero{padding:22px}.hero h2{font-size:24px}.kpi .v{font-size:27px}}
 @media (prefers-reduced-motion:reduce){
  *,*::before,*::after{animation:none!important;transition:none!important}
+ #login .authwrap>.lg:not([hidden]){animation:spin 9s linear infinite!important}
+ #login .lg-hero::before{animation:drift 15s ease-in-out infinite alternate!important}
+ #login .lg-hero::after{animation:drift 19s ease-in-out infinite alternate-reverse!important}
+ #login .scene-glow{animation:halo 5s ease-in-out infinite!important}
+ #login .scene-window{animation:windowFloat 5.2s ease-in-out infinite!important}
+ #login .scene-chip-one{animation:chipFloatOne 4.8s ease-in-out infinite!important}
+ #login .scene-chip-two{animation:chipFloatTwo 5.4s ease-in-out infinite!important}
+ #login .scene-chart i{animation:barPulse 2.8s ease-in-out infinite!important}
+ #login .scene-chart i:nth-child(2),#login .scene-chart i:nth-child(5){animation-delay:.35s!important}
+ #login .scene-chart i:nth-child(3),#login .scene-chart i:nth-child(6){animation-delay:.7s!important}
+ #login .scene-chart i:nth-child(4),#login .scene-chart i:nth-child(7){animation-delay:1.05s!important}
+ #login .scene-orbit-one{animation:orbit 32s linear infinite!important}
+ #login .scene-orbit-two{animation:orbit 40s linear infinite reverse!important}
+ #login .scene-float{animation:float 5s ease-in-out infinite!important}
+ #login .strand{animation:flow 6s linear infinite!important}
+ #login .strand.b{animation-duration:8s!important}
+ #login .strand.c{animation-duration:11s!important}
 }
