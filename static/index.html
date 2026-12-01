@@ -245,23 +245,23 @@ function wireEmail(p,onToken){
  const q=id=>$('#'+p+'-'+id),m='#'+p+'-emsg';let tmr=null,email='';
  const cool=sec=>{clearInterval(tmr);const b=q('eresend');let s=sec;const tick=()=>{b.textContent=s>0?'Resend code in '+s+'s':'Resend code';b.disabled=s>0;if(s<=0)clearInterval(tmr);s--};tick();tmr=setInterval(tick,1000)};
  const back=()=>{q('e1').hidden=false;q('e2').hidden=true;clearInterval(tmr)};
- const send=async()=>{note(m,'');email=q('em').value.trim().toLowerCase();if(!/^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(email))return note(m,'Enter a valid email address.');busy(q('esend'),1);
-  try{await jpost('/api/email-otp/send',{email});q('e1').hidden=true;q('e2').hidden=false;q('ecode').value='';q('ecode').focus();note(m,'A code was sent to '+email+'. Check your inbox and spam folder.',1);cool(60)}catch(e){note(m,e.message)}busy(q('esend'),0)};
+ const send=async()=>{note(m,'');email=q('em').value.trim().toLowerCase();if(!/^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(email))return note(m,'Enter a valid email address.');const rs=!q('e2').hidden;busy(q('esend'),1);if(rs)busy(q('eresend'),1);
+  try{await jpost('/api/email-otp/send',{email});q('e1').hidden=true;q('e2').hidden=false;q('ecode').value='';q('ecode').focus();note(m,'A code was sent to '+email+'. Check your inbox and spam folder.',1);cool(60)}catch(e){note(m,e.message);if(rs)busy(q('eresend'),0)}busy(q('esend'),0)};
  q('esend').onclick=send;q('eresend').onclick=send;
  q('everify').onclick=async()=>{note(m,'');const code=q('ecode').value.trim();if(!/^\d{6}$/.test(code))return note(m,'Enter the 6-digit code.');busy(q('everify'),1);
-  try{await onToken({email,email_otp:code});back();q('em').value='';note(m,'')}catch(e){note(m,e.message)}busy(q('everify'),0)}}
+  try{await onToken({email,email_otp:code});back();q('em').value='';note(m,'')}catch(e){if(/too many wrong attempts|expired/i.test(e.message))back();note(m,e.message)}busy(q('everify'),0)}}
 
 function wirePhone(p,onToken){
  const q=id=>$('#'+p+'-'+id),m='#'+p+'-pmsg';let tries=0,tmr=null;
  const cool=sec=>{clearInterval(tmr);const b=q('presend');let s=sec;const tick=()=>{b.textContent=s>0?'Resend OTP in '+s+'s':'Resend OTP';b.disabled=s>0;if(s<=0)clearInterval(tmr);s--};tick();tmr=setInterval(tick,1000)};
  const back=()=>{q('p1').hidden=false;q('p2').hidden=true;clearInterval(tmr)};
- const send=async()=>{note(m,'');const phone=toE164(q('ph').value);if(!phone)return note(m,'Enter a valid mobile number.');busy(q('psend'),1);
+ const send=async()=>{note(m,'');const phone=toE164(q('ph').value);if(!phone)return note(m,'Enter a valid mobile number.');const rs=!q('p2').hidden;busy(q('psend'),1);if(rs)busy(q('presend'),1);
   try{const a=await fbInit();if(FB.cap){try{FB.cap.clear()}catch(e){}}FB.cap=new firebase.auth.RecaptchaVerifier('recaptcha-box',{size:'invisible'});
-   FB.confirm=await a.signInWithPhoneNumber(phone,FB.cap);tries=0;q('p1').hidden=true;q('p2').hidden=false;q('pcode').value='';q('pcode').focus();note(m,'An OTP was sent to '+phone+'. You have 5 attempts.',1);cool(60)}catch(e){note(m,fbError(e))}busy(q('psend'),0)};
+   FB.confirm=await a.signInWithPhoneNumber(phone,FB.cap);tries=0;q('p1').hidden=true;q('p2').hidden=false;q('pcode').value='';q('pcode').focus();note(m,'An OTP was sent to '+phone+'. You have 5 attempts.',1);cool(60)}catch(e){note(m,fbError(e));if(rs)busy(q('presend'),0)}busy(q('psend'),0)};
  q('psend').onclick=send;q('presend').onclick=send;
- q('pverify').onclick=async()=>{note(m,'');const code=q('pcode').value.trim();if(!/^\d{6}$/.test(code))return note(m,'Enter the 6-digit OTP.');
-  try{const r=await FB.confirm.confirm(code);const idt=await r.user.getIdToken();try{(await fbInit()).signOut()}catch(e){}tries=0;await onToken(idt);back();q('ph').value=''}
-  catch(e){if(e&&e.code==='auth/invalid-verification-code'){tries++;if(tries>=5){back();return note(m,'All 5 attempts are used. Send a new OTP.')}const left=5-tries;return note(m,'Wrong OTP. '+left+' attempt'+(left===1?'':'s')+' left.')}note(m,fbError(e))}}}
+ q('pverify').onclick=async()=>{note(m,'');const code=q('pcode').value.trim();if(!/^\d{6}$/.test(code))return note(m,'Enter the 6-digit OTP.');busy(q('pverify'),1);
+  try{const r=await FB.confirm.confirm(code);const idt=await r.user.getIdToken();try{await(await fbInit()).signOut()}catch(e){}tries=0;await onToken(idt);back();q('ph').value=''}
+  catch(e){if(e&&e.code==='auth/invalid-verification-code'){tries++;if(tries>=5){back();note(m,'All 5 attempts are used. Send a new OTP.')}else{const left=5-tries;note(m,'Wrong OTP. '+left+' attempt'+(left===1?'':'s')+' left.')}}else note(m,fbError(e))}busy(q('pverify'),0)}}
 
 /* ---------- sign in, register, recover ---------- */
 const VIEWS=['lf','rf','ff','kf'],view=id=>VIEWS.forEach(v=>$('#'+v).hidden=v!==id);
@@ -305,12 +305,12 @@ async function fVerified(token){const r=await jpost('/api/forgot/verify',{...tk(
 $('#fg').onclick=e=>{e.preventDefault();fShow(1);view('ff')};
 $('#fgoogle').onclick=()=>withGoogle($('#fgoogle'),'#fe',fVerified);
 wirePhone('f',fVerified);wireEmail('f',fVerified);
-$('#fsave').onclick=async()=>{note('#fe3','');if($('#fnp').value!==$('#fnp2').value)return note('#fe3','The two passwords do not match.');
+$('#fsave').onclick=async()=>{note('#fe3','');if($('#fnp').value!==$('#fnp2').value)return note('#fe3','The two passwords do not match.');busy($('#fsave'),1);
  try{const r=await jpost('/api/forgot/reset',{token:ftok,new_username:$('#fnu').value.trim(),new_password:$('#fnp').value,confirm_password:$('#fnp2').value});note('#fe3','Saved. You can sign in with your new details.',1);
-  setTimeout(()=>{$('#lu').value=r.username;$('#lp').value='';['#fnp','#fnp2'].forEach(s=>$(s).value='');view('lf');note('#le','Username and password changed. Please sign in.',1)},1400)}catch(e){note('#fe3',e.message)}};
+  setTimeout(()=>{$('#lu').value=r.username;$('#lp').value='';['#fnp','#fnp2'].forEach(s=>$(s).value='');view('lf');note('#le','Username and password changed. Please sign in.',1)},1400)}catch(e){note('#fe3',e.message)}busy($('#fsave'),0)};
 $('#fkey').onclick=e=>{e.preventDefault();view('kf')};
-$('#kb').onclick=async()=>{note('#ke','');if($('#kp').value!==$('#kp2').value)return note('#ke','The two passwords do not match.');
- try{await jpost('/api/forgot',{username:$('#ku').value.trim(),key:$('#kk').value,new:$('#kp').value});note('#ke','Password saved. Taking you to sign in\u2026',1);setTimeout(()=>{view('lf');note('#le','Password changed. Please sign in.',1)},1400)}catch(e){note('#ke',e.message)}};
+$('#kb').onclick=async()=>{note('#ke','');if($('#kp').value!==$('#kp2').value)return note('#ke','The two passwords do not match.');busy($('#kb'),1);
+ try{await jpost('/api/forgot',{username:$('#ku').value.trim(),key:$('#kk').value,new:$('#kp').value});note('#ke','Password saved. Taking you to sign in\u2026',1);setTimeout(()=>{view('lf');note('#le','Password changed. Please sign in.',1)},1400)}catch(e){note('#ke',e.message)}busy($('#kb'),0)};
 
 /* ---------- navigation ---------- */
 function show(v){['up','dash','adm','prof'].forEach(x=>$('#'+x).hidden=x!==v);document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));if(v==='adm')renderAdmin();if(v==='prof')renderProfile();if(v==='dash'&&cur)renderDash()}
@@ -326,14 +326,14 @@ $('#pgoogle').onclick=()=>withGoogle($('#pgoogle'),'#pmsg',t=>addContact(t,'Emai
 wirePhone('p',t=>addContact(t,'Mobile number'));wireEmail('p',t=>addContact(t,'Email'));
 const rmContact=async ch=>{note('#pmsg','');try{await jpost('/api/profile/contact/remove',{channel:ch});await renderProfile()}catch(e){note('#pmsg',e.message)}};
 $('#pem-rm').onclick=()=>rmContact('email');$('#pph-rm').onclick=()=>rmContact('sms');
-$('#pnu-ok').onclick=async()=>{note('#pnu-m','');try{const r=await jpost('/api/profile/username',{new:$('#pnu').value.trim(),password:$('#pnu-pw').value});me.username=r.username;$('#who').textContent=r.username+' ('+me.role+')';$('#pnu-pw').value='';note('#pnu-m','Username changed.',1)}catch(e){note('#pnu-m',e.message)}};
+$('#pnu-ok').onclick=async()=>{note('#pnu-m','');try{const r=await jpost('/api/profile/username',{new:$('#pnu').value.trim(),password:$('#pnu-pw').value});me.username=r.username;$('#who').textContent=r.username+' ('+me.role+')';$('#pf-user').textContent='Signed in as '+r.username+' ('+me.role+')';$('#pnu-pw').value='';note('#pnu-m','Username changed.',1)}catch(e){note('#pnu-m',e.message)}};
 $('#pnp-ok').onclick=async()=>{note('#pnp-m','');if($('#pnp').value!==$('#pnp2').value)return note('#pnp-m','The two passwords do not match.');
  try{await jpost('/api/password',{old:$('#pop').value,new:$('#pnp').value});['#pop','#pnp','#pnp2'].forEach(s=>$(s).value='');note('#pnp-m','Password changed.',1)}catch(e){note('#pnp-m',e.message)}};
 
 /* ---------- admin: users and activity ---------- */
 const tick=(has,ver)=>has?esc(has)+(ver?' <span class="bd">verified</span>':' <span class="bd l">not verified</span>'):'<span class="mu">\u2014</span>';
 async function renderAdmin(){try{const us=await api('/api/users');
- $('#ul').innerHTML='<table><tr><th>User</th><th>Role</th><th>Email</th><th>Mobile</th><th>Created</th><th></th></tr>'+us.map(u=>`<tr><td>${esc(u.username)}</td><td>${u.role}</td><td>${tick(u.email,u.email_verified)}</td><td>${tick(u.phone,u.phone_verified)}</td><td>${esc(u.created_at)}</td><td><button class="btn" data-rp="${u.id}">Reset password</button>${u.id===me.id?'':` <button class="btn" style="background:#c0392b" data-du="${u.id}">Remove</button>`}</td></tr>`).join('')+'</table>';
+ $('#ul').innerHTML='<table><tr><th>User</th><th>Role</th><th>Email</th><th>Mobile</th><th>Created</th><th></th></tr>'+us.map(u=>`<tr><td>${esc(u.username)}</td><td>${u.role}</td><td>${tick(u.email,u.email_verified)}</td><td>${tick(u.phone,u.phone_verified)}</td><td>${esc(u.created_at)}</td><td><button class="btn" data-rp="${u.id}">Reset password</button>${u.id===me.id?'':` <button class="btn" style="background:#c0392b;color:#fff" data-du="${u.id}">Remove</button>`}</td></tr>`).join('')+'</table>';
  $('#ul').querySelectorAll('[data-rp]').forEach(b=>b.onclick=async()=>{const p=prompt('New password for this user (8+ characters, with a letter and a number)');if(!p)return;try{await jpost('/api/users/'+b.dataset.rp+'/password',{new:p});alert('Password updated.')}catch(e){alert(e.message)}});
  $('#ul').querySelectorAll('[data-du]').forEach(b=>b.onclick=async()=>{if(!confirm('Remove this user?'))return;try{await api('/api/users/'+b.dataset.du,{method:'DELETE'});renderAdmin()}catch(e){alert(e.message)}});
  const lg=await api('/api/activity');$('#lg').innerHTML=lg.length?'<table><tr><th>When</th><th>User</th><th>Workbook</th><th>Sheets</th><th>Master sheet</th></tr>'+lg.map(x=>`<tr><td>${esc(x.at)}</td><td>${esc(x.username||'\u2014')}</td><td>${esc(x.filename)}</td><td>${x.sheets}</td><td>${esc(x.master)}</td></tr>`).join('')+'</table>':'<div class="mu">No workbooks analyzed yet.</div>'}catch(e){$('#ul').textContent=e.message}}
@@ -351,7 +351,7 @@ const isDate=v=>v instanceof Date||(typeof v==='string'&&/^\d{1,4}[-\/.]\d{1,2}[
 function parseSheet(name,ws){
  const aoa=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:null,blankrows:false});
  let h=0;for(let i=0;i<Math.min(20,aoa.length);i++){const r=(aoa[i]||[]).filter(v=>v!==null&&v!=='');if(r.length>=2&&r.filter(v=>typeof v==='string').length>=r.length*.6){h=i;break}}
- const seen={};let head=(aoa[h]||[]).map((v,i)=>String(v??'Column '+(i+1)).trim()).map(x=>{seen[x]=(seen[x]||0)+1;return seen[x]>1?x+' '+seen[x]:x});
+ const seen={};let head=(aoa[h]||[]).map((v,i)=>String(v??'').trim()||('Column '+(i+1))).map(x=>{seen[x]=(seen[x]||0)+1;return seen[x]>1?x+' '+seen[x]:x});
  let rows=aoa.slice(h+1).map(r=>head.map((_,i)=>{let v=r[i]??null;if(typeof v==='string'){v=v.trim();if(v===''||/^(n\/a|na|null|nil|-+)$/i.test(v))v=null}return v}));
  const raw=rows.length;rows=rows.filter(r=>r.some(v=>v!==null));const empty=raw-rows.length;
  const before=rows.length;rows=rows.filter(r=>!/^(grand\s)?(sub)?total/i.test(String(r[0]??'')));const totals=before-rows.length;
@@ -362,7 +362,7 @@ function parseSheet(name,ws){
   const uniq=new Set(vs.map(String)).size;let t='text';
   if(vs.filter(v=>toNum(v)!==null).length/N>.85){t=(/(^|[\s_.])(id|code|no|number|phone|mobile|pin|zip|sr|sl)($|[\s_.])|s\.?\s?no|invoice|voucher|emp\s?id/i.test(n)&&uniq/N>.5)?'id':'num';
    rows.forEach(r=>{if(r[i]!==null)r[i]=toNum(r[i])})}
-  else if(vs.filter(isDate).length/N>.8){t='date';rows.forEach(r=>{if(r[i]!==null)r[i]=r[i] instanceof Date?r[i]:new Date(r[i])})}
+  else if(vs.filter(isDate).length/N>.8){t='date';rows.forEach(r=>{if(r[i]!==null){const d=r[i] instanceof Date?r[i]:new Date(r[i]);r[i]=isNaN(+d)?null:d}})}
   else if(uniq<=40||uniq/N<.3)t='cat';
   return{n,t,uniq}});
  const hit=/master|database|data|main|register|record|detail|working|production/i.test(name),low=/summary|pivot|dashboard|chart|lookup|list$/i.test(name);
@@ -415,11 +415,11 @@ const _ps=parseSheet;parseSheet=function(n,ws){
  const nc=s.cols.map((c,i)=>c.t==='num'?i:-1).filter(i=>i>=0);s.ph=nc.length>=2?s.rows.filter(r=>nc.every(i=>!r[i])).length:0;
  return s};
 const _ru=renderUp;renderUp=function(f){tab='ov';fname=f;shown=100;_ru(f);$('#ur').querySelectorAll('[data-o]').forEach(b=>b.onclick=()=>{tab=+b.dataset.o;cur=sheets[tab];shown=100;show('dash')})};
-function aggM(s,kc,mcs,top){const ki=s.cols.indexOf(kc),mi=mcs.map(c=>s.cols.indexOf(c)),m=new Map(),isD=kc.t==='date',p2=x=>String(x).padStart(2,'0');
- s.rows.forEach(r=>{let k=r[ki];if(k===null)return;if(isD){k=new Date(+k+3e5);k=k.getFullYear()+'-'+p2(k.getMonth()+1)+'-'+p2(k.getDate())}else k=String(k);
+const dateKey=d=>{const x=new Date(+d+3e5);return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0')};function aggM(s,kc,mcs,top){const ki=s.cols.indexOf(kc),mi=mcs.map(c=>s.cols.indexOf(c)),m=new Map(),isD=kc.t==='date';
+ s.rows.forEach(r=>{let k=r[ki];if(k===null)return;if(isD){if(isNaN(+k))return;k=dateKey(k)}else k=String(k);
   let a=m.get(k);if(!a){a=mi.length?mi.map(()=>0):[0];m.set(k,a)}if(mi.length)mi.forEach((x,j)=>a[j]+=r[x]||0);else a[0]++});
  let e=[...m.entries()];
- if(isD){e.sort((a,b)=>a[0]<b[0]?-1:1);const span=(new Date(e[e.length-1][0])-new Date(e[0][0]))/864e5;
+ if(isD&&e.length){e.sort((a,b)=>a[0]<b[0]?-1:1);const span=(new Date(e[e.length-1][0])-new Date(e[0][0]))/864e5;
   if(span>62){const mm=new Map();e.forEach(([k,a])=>{const q=k.slice(0,7),b=mm.get(q)||a.map(()=>0);a.forEach((v,j)=>b[j]+=v);mm.set(q,b)});e=[...mm.entries()]}else e=e.map(([k,a])=>[String(+k.slice(8)),a]);e=e.slice(-62)}
  else e=kc.n==='Day'?e.sort((a,b)=>a[0]<b[0]?-1:1).slice(0,62):e.sort((a,b)=>b[1][0]-a[1][0]).slice(0,top||12);
  return{labels:e.map(x=>x[0]),sets:(mcs.length?mcs.map(c=>c.n):['Count']).map((n,j)=>({name:n,data:e.map(x=>Math.round(x[1][j]*100)/100)}))}}
@@ -441,7 +441,7 @@ function chartsBase(s){
  if(c0&&ms[2])add(ms.slice(0,3).map(c=>c.n).join(', ')+' by '+c0.n,'stack',c0,ms.slice(0,3),8);
  return out}
 function wideCharts(s){
- const ki=Math.max(0,s.cols.findIndex(c=>c.n==='Measure')),ic=s.cols[ki],dci=s.cols.length-2,vci=s.cols.length-1,out=[],dk=v=>v instanceof Date?v.toISOString().slice(0,10):String(v);
+ const ki=Math.max(0,s.cols.findIndex(c=>c.n==='Measure')),ic=s.cols[ki],dci=s.cols.length-2,vci=s.cols.length-1,out=[],dk=v=>v instanceof Date?dateKey(v):String(v);
  const days=[...new Set(s.rows.map(r=>dk(r[dci])))].sort(),tot=new Map();
  s.rows.forEach(r=>tot.set(r[ki],(tot.get(r[ki])||0)+(r[vci]||0)));
  const top=[...tot.entries()].sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).slice(0,4).map(e=>e[0]);
@@ -476,7 +476,7 @@ function renderDash(){
  else h+='<div class="grid g4">'+(k.length?k.map(kpiCard).join(''):'<div class="card mu">No numeric columns found for KPIs.</div>')+'</div>';
  h+='<div class="grid g2">'+sp.map((p,i)=>`<div class="card"><div class="row"><h3>${esc(p.title)}</h3><select data-c="${i}">${TY.concat(p.sets.length===2?[['combo','Bar + line']]:[]).map(t=>`<option value="${t[0]}"${t[0]===p.type?' selected':''}>${t[1]}</option>`).join('')}</select></div>${ov?`<div class="mu">${esc(p.sheet.trim())}</div>`:''}<div class="ch"><canvas id="c${i}"></canvas></div></div>`).join('')+'</div>';
  h+=det('Data quality notes ('+nt.length+')','<ul class="nt">'+nt.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>')+headCard(ov?sheets:[s]);
- if(s){h+=`<div class="card"><h3>Sheet data (${Math.min(shown,s.rows.length).toLocaleString('en-IN')} of ${s.rows.length.toLocaleString('en-IN')} rows)</h3><div class="tw"><table><tr>${s.head.map(x=>'<th>'+esc(x)+'</th>').join('')}</tr>${s.rows.slice(0,shown).map(r=>'<tr>'+r.map(v=>'<td>'+(v instanceof Date?v.toLocaleDateString('en-IN'):esc(v))+'</td>').join('')+'</tr>').join('')}</table></div>${shown<s.rows.length?'<p><button class="btn" id="mr">Show 500 more rows</button></p>':''}</div>`}
+ if(s){h+=`<div class="card"><h3>Sheet data (${Math.min(shown,s.rows.length).toLocaleString('en-IN')} of ${s.rows.length.toLocaleString('en-IN')} rows)</h3><div class="tw"><table><tr>${s.head.map(x=>'<th>'+esc(x)+'</th>').join('')}</tr>${s.rows.slice(0,shown).map(r=>'<tr>'+r.map(v=>'<td>'+(v instanceof Date?(isNaN(+v)?'':v.toLocaleDateString('en-IN')):esc(v))+'</td>').join('')+'</tr>').join('')}</table></div>${shown<s.rows.length?'<p><button class="btn" id="mr">Show 500 more rows</button></p>':''}</div>`}
  $('#dash').innerHTML=h;
  $('#dash').querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tab=b.dataset.t==='ov'?'ov':+b.dataset.t;shown=100;renderDash()});
  if($('#mr'))$('#mr').onclick=()=>{shown+=500;renderDash()};
@@ -510,7 +510,7 @@ async function analyze(buf,name){
   if(!sheets.length)throw new Error('no data rows found');
   sheets.forEach(s=>s.dom=detect(s));
   const big=(l)=>l.reduce((a,b)=>b.score>a.score?b:a),named=sheets.filter(s=>/master|database|working production|main data/i.test(s.name)),m=named.length?big(named):big(sheets);m.master=true;cur=m;
-  st('');renderUp(name);renderDash();jpost('/api/activity',{filename:name,sheets:sheets.length,master:m.name.trim()}).catch(()=>{})}
+  st('');renderUp(name);jpost('/api/activity',{filename:name,sheets:sheets.length,master:m.name.trim()}).catch(()=>{})}
  catch(e){st('Could not read this file ('+e.message+'). Supported: .xlsx, .xlsm, .xls, .csv, sheet-protected files, and Excel 2010+ password-encrypted files.',1)}}
 async function handle(f){curMeta={at:new Date().toLocaleString('en-IN'),by:me.username};await analyze(new Uint8Array(await f.arrayBuffer()),f.name);fi.value=''}
 function monthNote(s){
@@ -553,7 +553,7 @@ const mk=(n,v,u)=>({n,v,u:u==='%'||u==='\u20b9'?'':u,t:u==='%'?'p':u==='\u20b9'?
 function kpisOf(s,max){
  const out=[],seen=new Set(),push=k=>{if(!k||k.v==null||!isFinite(k.v))return;const key=Math.round(k.v*100)+k.u+k.t;if(seen.has(key))return;seen.add(key);out.push(k)};
  const nums=s.cols.filter(c=>c.t==='num'),sm=c=>{const st=s.stated&&s.stated[c.n];return st!==undefined?st:vs(s,c).reduce((a,b)=>a+b,0)};
- (s.pairs||[]).forEach(p=>push(figOf(p.label,p.value,p.uom)));
+ (s.pairs||[]).forEach(p=>push(figOf(p.label,p.value,p.uom)));if(s.layout==='metric')return out.slice(0,max);
  (s.hdrfig||[]).forEach(f=>{const c=s.cols.find(x=>x.n===f.col&&x.t==='num');if(!c||AVG.test(f.col))return;if(PCT.test(f.col)){push(figOf(f.col,f.value));return}
   const sum=vs(s,c).reduce((a,b)=>a+b,0);if(Math.abs(f.value-sum)<=Math.max(1,Math.abs(f.value)*.01))return;
   push(figOf(/value|amount|cost|price/i.test(f.col)?f.col:f.col+' value',f.value,'\u20b9'))});
@@ -609,7 +609,7 @@ function figOf(label,v,uom){const u=uomUnit(uom)||(PCT.test(label)||/\bvs\b|vers
 function metricSheet(A){
  let mi=-1,lc=-1;for(let i=0;i<Math.min(12,A.length)&&mi<0;i++)(A[i]||[]).forEach((v,j)=>{if(mi<0&&typeof v==='string'&&/^\s*(parameters?|particulars?|kpis?|metrics?)\s*$/i.test(v)){mi=i;lc=j}});
  if(mi<0)return null;
- const W=Math.max(...A.slice(mi,mi+3).map(r=>(r||[]).length)),hdr=j=>[0,1,2].map(k=>(A[mi+k]||[])[j]).filter(strv).join(' ').toLowerCase(),cnt=j=>A.slice(mi+2).filter(r=>numv((r||[])[j])).length;
+ const W=Math.max(...A.slice(mi,mi+3).map(r=>(r||[]).length)),hdr=j=>[0,1,2].map(k=>(A[mi+k]||[])[j]).filter(strv).join(' ').toLowerCase(),cnt=j=>A.slice(mi+1).filter(r=>numv((r||[])[j])).length;
  let uc=-1,vc=-1;for(let j=0;j<W;j++)if(uc<0&&/\buom\b|\bunit/.test(hdr(j)))uc=j;
  for(let j=lc+1;j<W&&vc<0;j++)if(j!==uc&&/total|actual|achiev|value/.test(hdr(j))&&cnt(j)>=3)vc=j;
  if(vc<0)for(let j=W-1;j>lc&&vc<0;j--)if(j!==uc&&cnt(j)>=3)vc=j;
@@ -697,7 +697,7 @@ function execSummary(list){const all=[];list.forEach(s=>all.push(...candidates(s
  let out=secs.filter(s=>s.items.length);
  if(out.reduce((a,s)=>a+s.items.length,0)<4){const m=list.find(s=>s.master)||list[0];out=[{title:'Key figures',items:kpisOf(m,12).map(q=>({...q,sh:m.name}))}]}
  return out}
-function execCharts(list){const out=[],add=p=>{if(p&&out.length<8)out.push(p)};
+function execCharts(list){const out=[],add=p=>{if(p&&out.length<8&&!out.some(q=>q.sheet===p.sheet&&q.title===p.title))out.push(p)};
  const S=list.find(s=>schedAct(s)&&/summ|overview/i.test(s.name))||list.find(s=>schedAct(s)),P=S&&schedAct(S);
  if(S){const cat=S.cols.find(c=>c.t==='cat'&&/customer|client|party/i.test(c.n))||S.cols.find(c=>c.t==='cat');
   if(cat){const a=aggM(S,cat,[P.sc,P.ac],8);if(a.labels.length>1)add({title:'Schedule vs completion by '+cs(cat.n),type:'bar',sheet:S.name,...a})}

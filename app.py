@@ -2,7 +2,6 @@
 Jayshree Polymers India Pvt. Ltd. - Analytics Hub
 Flask + SQLite backend: authentication, user management, an activity log and
 password-protected workbook unlocking.
-
 Workbooks are NEVER stored. The browser reads the Excel file you pick and builds the
 dashboard from it (static/index.html); the server only keeps who analyzed which file name.
 
@@ -222,6 +221,16 @@ def user_json(u):
             "email": u["email"], "phone": u["phone"]}
 
 
+def _conflict_err(exc, default_msg):
+    """Map SQLite UNIQUE constraint errors to the specific conflicting field."""
+    msg = str(exc)
+    if "users.email" in msg:
+        return err("That email address is already registered to another account.", 409)
+    if "users.phone" in msg:
+        return err("That mobile number is already registered to another account.", 409)
+    return err(default_msg, 409)
+
+
 # ---------------------------------------------------------------- pages
 VENDOR_CDN = {
     "xlsx.full.min.js": "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js",
@@ -423,8 +432,8 @@ def create_user():
             "INSERT INTO users (username, password_hash, role, email, phone, created_at) VALUES (?,?,?,?,?,?)",
             (username, generate_password_hash(password), role, email or None, phone or None, now()))
         db().commit()
-    except sqlite3.IntegrityError:
-        return err("That username already exists.", 409)
+    except sqlite3.IntegrityError as exc:
+        return _conflict_err(exc, "That username already exists.")
     return jsonify(ok=True), 201
 
 
@@ -918,9 +927,9 @@ def signup_create():
                       data["email"], data["phone"], 1 if data["email"] else 0, 1 if data["phone"] else 0, now()))
         conn.execute("DELETE FROM pending WHERE token = ?", (token,))
         conn.commit()
-    except sqlite3.IntegrityError:
+    except sqlite3.IntegrityError as exc:
         conn.rollback()
-        return err("That username is taken. Choose another one.", 409)
+        return _conflict_err(exc, "That username is taken. Choose another one.")
     return jsonify(ok=True, username=username), 201  # the person now signs in with the new username and password
 
 
