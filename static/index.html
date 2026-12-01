@@ -462,7 +462,7 @@ function notes(list){const n=[],ts=f=>list.reduce((a,s)=>a+f(s),0),L=x=>x.toLoca
  list.forEach(s=>(s.mism||[]).forEach(x=>n.push(s.name+': the sheet\u2019s own total differs from its rows \u2014 '+x)));
  list.filter(s=>s.nocache>0).forEach(s=>n.push(s.name+' has '+s.nocache+' formula cells with no saved result, so they read as blank. Open the file in Excel, press Save, and upload it again.'));
  return n}
-function renderDash(){
+function renderDash(keepAnim){
  if(!sheets.length)return;if(tab!=='ov'&&!sheets[tab])tab='ov';
  charts.forEach(c=>c.destroy());charts=[];
  const ov=tab==='ov',s=ov?null:sheets[tab];if(s)cur=s;
@@ -477,11 +477,11 @@ function renderDash(){
  h+='<div class="grid g2">'+sp.map((p,i)=>`<div class="card"><div class="row"><h3>${esc(p.title)}</h3><select data-c="${i}">${TY.concat(p.sets.length===2?[['combo','Bar + line']]:[]).map(t=>`<option value="${t[0]}"${t[0]===p.type?' selected':''}>${t[1]}</option>`).join('')}</select></div>${ov?`<div class="mu">${esc(p.sheet.trim())}</div>`:''}<div class="ch"><canvas id="c${i}"></canvas></div></div>`).join('')+'</div>';
  h+=det('Data quality notes ('+nt.length+')','<ul class="nt">'+nt.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>')+headCard(ov?sheets:[s]);
  if(s){h+=`<div class="card"><h3>Sheet data (${Math.min(shown,s.rows.length).toLocaleString('en-IN')} of ${s.rows.length.toLocaleString('en-IN')} rows)</h3><div class="tw"><table><tr>${s.head.map(x=>'<th>'+esc(x)+'</th>').join('')}</tr>${s.rows.slice(0,shown).map(r=>'<tr>'+r.map(v=>'<td>'+(v instanceof Date?(isNaN(+v)?'':v.toLocaleDateString('en-IN')):esc(v))+'</td>').join('')+'</tr>').join('')}</table></div>${shown<s.rows.length?'<p><button class="btn" id="mr">Show 500 more rows</button></p>':''}</div>`}
- $('#dash').innerHTML=h;
+ $('#dash').classList.toggle('reloaded',!!keepAnim);$('#dash').innerHTML=h;
  $('#dash').querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tab=b.dataset.t==='ov'?'ov':+b.dataset.t;shown=100;renderDash()});
- if($('#mr'))$('#mr').onclick=()=>{shown+=500;renderDash()};
+ if($('#mr'))$('#mr').onclick=()=>{shown+=500;renderDash(true)};
  $('#dash').querySelectorAll('select[data-c]').forEach(x=>x.onchange=()=>{specs[+x.dataset.c].type=x.value;draw(+x.dataset.c)});
- specs.forEach((p,i)=>draw(i))}
+ specs.forEach((p,i)=>draw(i));if(!keepAnim)animateKPIs()}
 function draw(i){
  const p=specs[i],cs=getComputedStyle(document.documentElement);Chart.defaults.color=cs.getPropertyValue('--mu').trim();Chart.defaults.borderColor=cs.getPropertyValue('--bd').trim();
  if(charts[i])charts[i].destroy();
@@ -499,7 +499,7 @@ async function serverDecrypt(buf,pw){const fd=new FormData();fd.append('file',ne
  return new Uint8Array(await r.arrayBuffer())}
 function askPw(msg){return new Promise(res=>{$('#ur').innerHTML=`<div class="card"><h2>Password required</h2><div class="mu">${esc(msg)}</div><div class="row" style="justify-content:flex-start;margin-top:10px"><input id="pw" type="password" placeholder="Workbook password" style="max-width:320px"><button class="btn" id="pk">Unlock</button><button class="btn" id="pc" style="background:var(--mu)">Cancel</button></div></div>`;$('#pw').focus();$('#pk').onclick=()=>res($('#pw').value);$('#pw').onkeydown=e=>{if(e.key==='Enter')res($('#pw').value)};$('#pc').onclick=()=>res(null)})}
 async function analyze(buf,name){
- st('Analyzing '+name+'\u2026');await new Promise(r=>setTimeout(r,40));
+ dz.classList.add('busy');st('Analyzing '+name+'\u2026');await new Promise(r=>setTimeout(r,40));
  try{
   if(isEnc(buf)){let msg='This workbook is password-protected. Enter the password to open it. The password is sent only to your own server to open the file. It is not saved.';
    for(;;){const pw=await askPw(msg);if(pw===null){$('#ur').innerHTML='';return st('Cancelled.')}
@@ -511,7 +511,7 @@ async function analyze(buf,name){
   sheets.forEach(s=>s.dom=detect(s));
   const big=(l)=>l.reduce((a,b)=>b.score>a.score?b:a),named=sheets.filter(s=>/master|database|working production|main data/i.test(s.name)),m=named.length?big(named):big(sheets);m.master=true;cur=m;
   st('');renderUp(name);jpost('/api/activity',{filename:name,sheets:sheets.length,master:m.name.trim()}).catch(()=>{})}
- catch(e){st('Could not read this file ('+e.message+'). Supported: .xlsx, .xlsm, .xls, .csv, sheet-protected files, and Excel 2010+ password-encrypted files.',1)}}
+ catch(e){st('Could not read this file ('+e.message+'). Supported: .xlsx, .xlsm, .xls, .csv, sheet-protected files, and Excel 2010+ password-encrypted files.',1)}finally{dz.classList.remove('busy')}}
 async function handle(f){curMeta={at:new Date().toLocaleString('en-IN'),by:me.username};await analyze(new Uint8Array(await f.arrayBuffer()),f.name);fi.value=''}
 function monthNote(s){
  const dc=s.cols.findIndex(c=>c.t==='date');
@@ -709,7 +709,8 @@ function execCharts(list){const out=[],add=p=>{if(p&&out.length<8&&!out.some(q=>
  const dt=list.find(s=>/down\s?time/i.test(s.name));if(dt)add(chartsBase(dt)[0]);
  if(out.length<4)list.forEach(x=>chartsOf(x).slice(0,2).forEach(add));
  return out}
-function kpiCard(q){return '<div class="card kpi"><div class="n">'+esc(q.n)+'</div><div class="v">'+fmt(q.v,q.t)+'</div><div class="n">'+esc([q.alt?q.alt+' value':'',q.u,q.sh].filter(Boolean).join(' \u00b7 '))+'</div></div>'}
+function kpiCard(q){return '<div class="card kpi"><div class="n">'+esc(q.n)+'</div><div class="v" data-v="'+(q.v??'')+'" data-t="'+esc(q.t)+'">'+fmt(q.v,q.t)+'</div><div class="n">'+esc([q.alt?q.alt+' value':'',q.u,q.sh].filter(Boolean).join(' \u00b7 '))+'</div></div>'}
+function animateKPIs(){if(typeof requestAnimationFrame!=='function'||(typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches))return;const els=[...document.querySelectorAll('#dash .kpi .v[data-v]')].filter(e=>e.dataset.v!==''&&isFinite(+e.dataset.v)&&+e.dataset.v!==0);if(!els.length)return;const t0=performance.now(),dur=520;const step=now=>{const p=Math.min(1,(now-t0)/dur),ease=1-Math.pow(1-p,4);els.forEach(e=>{const v=+e.dataset.v;e.textContent=fmt(p<1?v*ease:v,e.dataset.t)});if(p<1)requestAnimationFrame(step)};requestAnimationFrame(step)}
 function det(title,body){return body?'<details class="card"><summary>'+title+'</summary>'+body+'</details>':''}
-if(window.Chart){Chart.defaults.font.family='Figtree,Segoe UI,system-ui,sans-serif';Chart.defaults.elements.bar.borderRadius=6;Chart.defaults.elements.line.borderWidth=2.5};(async()=>{await loadCfg();try{enter(await api('/api/me'))}catch(e){}})();
+if(window.Chart){Chart.defaults.font.family='Figtree,Segoe UI,system-ui,sans-serif';Chart.defaults.elements.bar.borderRadius=6;Chart.defaults.elements.line.borderWidth=2.5;Chart.defaults.animation=matchMedia('(prefers-reduced-motion: reduce)').matches?false:{duration:600,easing:'easeOutQuart'}};(async()=>{await loadCfg();try{enter(await api('/api/me'))}catch(e){}})();
 </script></body></html>
