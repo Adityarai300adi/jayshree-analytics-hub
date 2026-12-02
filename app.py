@@ -604,6 +604,8 @@ def verify_firebase_token(token, max_age=600):
         header, claims, signature = json.loads(_b64u(head_b64)), json.loads(_b64u(body_b64)), _b64u(sig_b64)
     except (ValueError, TypeError) as exc:
         raise TokenError("The sign-in could not be read. Please try again.") from exc
+    if not isinstance(header, dict) or not isinstance(claims, dict):
+        raise TokenError("The sign-in could not be read. Please try again.")
     if header.get("alg") != "RS256" or not isinstance(header.get("kid"), str):
         raise TokenError("The sign-in is not valid.")
     key = _firebase_keys().get(header["kid"]) or _firebase_keys(force=True).get(header["kid"])

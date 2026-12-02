@@ -96,6 +96,11 @@ class ApiFlowTests(unittest.TestCase):
         self.assertEqual(r.status_code, 409)
         self.assertIn("mobile", r.get_json()["error"].lower())
 
+    def test_malformed_firebase_token_returns_a_validation_error(self):
+        with patch.object(hub, "firebase_config", return_value={"projectId": "test-project"}):
+            with self.assertRaisesRegex(hub.TokenError, "sign-in could not be read"):
+                hub.verify_firebase_token("W10.W10.YQ")
+
 
 if __name__ == "__main__":
     unittest.main()
