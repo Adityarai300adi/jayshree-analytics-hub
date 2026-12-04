@@ -208,7 +208,7 @@ details.card>summary{cursor:pointer;font-weight:700;list-style:none}details.card
 const api=async(u,o={})=>{const r=await fetch(u,{credentials:'same-origin',...o});let d=null;try{d=await r.json()}catch(e){}if(!r.ok)throw new Error((d&&d.error)||'Request failed ('+r.status+')');return d};
 const jpost=(u,b)=>api(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let me=null,role='user',sheets=[],cur=null,charts=[],specs=[];
+let me=null,role='user',sheets=[],cur=null,charts=[],specs=[],chartTypes=new Map();
 
 /* ---------- auth ---------- */
 /* ---------- Google sign-in and mobile OTP (Firebase) ---------- */
@@ -409,6 +409,7 @@ function renderUp(fn){
 const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],FULL=['January','February','March','April','May','June','July','August','September','October','November','December'],PAL2=['#0b8576','#f0a30a','#2f6fe4','#7c5cdb','#e0524d','#17a2b8','#8bb31f','#51657a','#d6479a','#c98a04'];
 const TY=[['bar','Bar'],['hbar','Horizontal bar'],['stack','Stacked bar'],['line','Line'],['area','Area'],['pie','Pie'],['doughnut','Doughnut'],['radar','Radar'],['polarArea','Polar area']];
 let tab='ov',fname='',shown=100;
+const chartTypeKey=(view,p)=>JSON.stringify([view,p.sheet,p.title]);
 const _ps=parseSheet;parseSheet=function(n,ws){
  const s=_ps(n,ws);let err=0;for(const k in ws){if(k[0]!=='!'&&ws[k]&&ws[k].t==='e')err++}s.err=err;
  try{const d=XLSX.utils.decode_range(ws['!ref']||'A1');const top=XLSX.utils.sheet_to_json(ws,{header:1,defval:null,blankrows:false,range:{s:d.s,e:{r:Math.min(d.s.r+6,d.e.r),c:d.e.c}}});
@@ -469,7 +470,7 @@ function renderDash(keepAnim){
  const ov=tab==='ov',s=ov?null:sheets[tab];if(s)cur=s;
  let secs=[],k=[],sp;
  if(ov){secs=execSummary(sheets);sp=execCharts(sheets)}else{k=kpisOf(s,12).map(q=>({...q,sh:''}));sp=chartsOf(s)}
- specs=sp;const nt=notes(ov?sheets:[s]),thr=dataThrough(sheets);
+ specs=sp;specs.forEach(p=>{const saved=chartTypes.get(chartTypeKey(tab,p));if(saved)p.type=saved});const nt=notes(ov?sheets:[s]),thr=dataThrough(sheets);
  let h=`<div class="hero"><div><div class="eyebrow">Analytics dashboard</div><h2>${esc(fname)}</h2><div class="heroM">${curMeta.at?'Analyzed '+esc(curMeta.at)+(curMeta.by?' by '+esc(curMeta.by):''):''}${thr?'<br>'+esc(thr):''}</div></div><div class="heroR"><span class="chip">${sheets.length} sheets analyzed</span></div></div>`;
  h+='<div class="tbs"><button class="tb'+(ov?' on':'')+'" data-t="ov">Overview</button>'+sheets.map((x,i)=>`<button class="tb${tab===i?' on':''}" data-t="${i}">${esc(x.name.trim())}${x.master?' \u2605':''}</button>`).join('')+'</div>';
  if(s)h+=`<div class="card"><b>${esc(s.name)}</b> \u00b7 ${(DOM[s.dom]||{label:'General business'}).label} (${s.conf}% match)${s.master?' \u00b7 master sheet':''}${s.prot?' \u00b7 protected':''}<div class="mu">${s.title?'Title row: '+esc(s.title)+' \u00b7 ':''}${s.cols.length} columns \u00b7 ${s.rows.length.toLocaleString('en-IN')} rows \u00b7 ${s.totals} footer/total rows set aside \u00b7 ${s.err} error cells</div></div>`;
@@ -481,7 +482,7 @@ function renderDash(keepAnim){
  $('#dash').classList.toggle('reloaded',!!keepAnim);$('#dash').innerHTML=h;
  $('#dash').querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tab=b.dataset.t==='ov'?'ov':+b.dataset.t;shown=100;renderDash()});
  if($('#mr'))$('#mr').onclick=()=>{shown+=500;renderDash(true)};
- $('#dash').querySelectorAll('select[data-c]').forEach(x=>x.onchange=()=>{specs[+x.dataset.c].type=x.value;draw(+x.dataset.c)});
+ $('#dash').querySelectorAll('select[data-c]').forEach(x=>x.onchange=()=>{const i=+x.dataset.c,p=specs[i];p.type=x.value;chartTypes.set(chartTypeKey(tab,p),p.type);draw(i)});
  specs.forEach((p,i)=>draw(i));if(!keepAnim)animateKPIs()}
 function draw(i){
  const p=specs[i],cs=getComputedStyle(document.documentElement);Chart.defaults.color=cs.getPropertyValue('--mu').trim();Chart.defaults.borderColor=cs.getPropertyValue('--bd').trim();
@@ -500,7 +501,7 @@ async function serverDecrypt(buf,pw){const fd=new FormData();fd.append('file',ne
  return new Uint8Array(await r.arrayBuffer())}
 function askPw(msg){return new Promise(res=>{$('#ur').innerHTML=`<div class="card"><h2>Password required</h2><div class="mu">${esc(msg)}</div><div class="row" style="justify-content:flex-start;margin-top:10px"><input id="pw" type="password" placeholder="Workbook password" style="max-width:320px"><button class="btn" id="pk">Unlock</button><button class="btn" id="pc" style="background:var(--mu)">Cancel</button></div></div>`;$('#pw').focus();$('#pk').onclick=()=>res($('#pw').value);$('#pw').onkeydown=e=>{if(e.key==='Enter')res($('#pw').value)};$('#pc').onclick=()=>res(null)})}
 async function analyze(buf,name){
- charts.forEach(c=>c.destroy());charts=[];specs=[];sheets=[];cur=null;tab='ov';shown=100;$('#dash').innerHTML='';$('#ur').innerHTML='';
+ charts.forEach(c=>c.destroy());charts=[];specs=[];sheets=[];cur=null;tab='ov';shown=100;chartTypes.clear();$('#dash').innerHTML='';$('#ur').innerHTML='';
  dz.classList.add('busy');st('Analyzing '+name+'\u2026');await new Promise(r=>setTimeout(r,40));
  try{
   if(isEnc(buf)){let msg='This workbook is password-protected. Enter the password to open it. The password is sent only to your own server to open the file. It is not saved.';
