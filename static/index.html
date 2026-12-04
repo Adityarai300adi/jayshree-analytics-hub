@@ -347,7 +347,7 @@ dz.ondrop=e=>{e.preventDefault();dz.classList.remove('over');e.dataTransfer.file
 const st=(m,e)=>{$('#st').style.color=e?'':'var(--mu)';$('#st').textContent=m};
 
 /* ---------- cleaning & typing ---------- */
-const toNum=v=>{if(typeof v==='number')return isNaN(v)?null:v;if(typeof v!=='string')return null;const s=v.replace(/[₹$€£,%\s]/g,'');return /^-?\d+(\.\d+)?$/.test(s)?parseFloat(s):null};
+const toNum=v=>{if(typeof v==='number')return Number.isFinite(v)?v:null;if(typeof v!=='string')return null;const s=v.trim().replace(/[₹$€£%\s]/g,'');if(!/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.\d+)?$/.test(s))return null;const n=Number(s.replace(/,/g,''));return Number.isFinite(n)?n:null};
 const isDate=v=>v instanceof Date||(typeof v==='string'&&/^\d{1,4}[-\/.]\d{1,2}[-\/.]\d{1,4}$/.test(v)&&!isNaN(Date.parse(v)));
 function parseSheet(name,ws){
  const aoa=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:null,blankrows:false});
@@ -500,6 +500,7 @@ async function serverDecrypt(buf,pw){const fd=new FormData();fd.append('file',ne
  return new Uint8Array(await r.arrayBuffer())}
 function askPw(msg){return new Promise(res=>{$('#ur').innerHTML=`<div class="card"><h2>Password required</h2><div class="mu">${esc(msg)}</div><div class="row" style="justify-content:flex-start;margin-top:10px"><input id="pw" type="password" placeholder="Workbook password" style="max-width:320px"><button class="btn" id="pk">Unlock</button><button class="btn" id="pc" style="background:var(--mu)">Cancel</button></div></div>`;$('#pw').focus();$('#pk').onclick=()=>res($('#pw').value);$('#pw').onkeydown=e=>{if(e.key==='Enter')res($('#pw').value)};$('#pc').onclick=()=>res(null)})}
 async function analyze(buf,name){
+ charts.forEach(c=>c.destroy());charts=[];specs=[];sheets=[];cur=null;tab='ov';shown=100;$('#dash').innerHTML='';$('#ur').innerHTML='';
  dz.classList.add('busy');st('Analyzing '+name+'\u2026');await new Promise(r=>setTimeout(r,40));
  try{
   if(isEnc(buf)){let msg='This workbook is password-protected. Enter the password to open it. The password is sent only to your own server to open the file. It is not saved.';
@@ -513,7 +514,8 @@ async function analyze(buf,name){
   const big=(l)=>l.reduce((a,b)=>b.score>a.score?b:a),named=sheets.filter(s=>/master|database|working production|main data/i.test(s.name)),m=named.length?big(named):big(sheets);m.master=true;cur=m;
   st('');renderUp(name);jpost('/api/activity',{filename:name,sheets:sheets.length,master:m.name.trim()}).catch(()=>{})}
  catch(e){st('Could not read this file ('+e.message+'). Supported: .xlsx, .xlsm, .xls, .csv, sheet-protected files, and Excel 2010+ password-encrypted files.',1)}finally{dz.classList.remove('busy')}}
-async function handle(f){curMeta={at:new Date().toLocaleString('en-IN'),by:me.username};await analyze(new Uint8Array(await f.arrayBuffer()),f.name);fi.value=''}
+async function handle(f){if(!/\.(xlsx|xlsm|xls|csv)$/i.test(f.name)){st('Unsupported file type. Choose an .xlsx, .xlsm, .xls, or .csv workbook.',1);fi.value='';return}
+ curMeta={at:new Date().toLocaleString('en-IN'),by:me.username};try{await analyze(new Uint8Array(await f.arrayBuffer()),f.name)}catch(e){st('Could not read this file ('+(e.message||'unknown error')+').',1)}finally{fi.value=''}}
 function monthNote(s){
  const dc=s.cols.findIndex(c=>c.t==='date');
  if(s.title&&dc>=0){const cnt={};s.rows.forEach(r=>{const v=r[dc];if(v)cnt[v.getMonth()]=(cnt[v.getMonth()]||0)+1});const tp=Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a])[0];const tm=FULL.findIndex((f,i)=>new RegExp('\\b('+f+'|'+MON[i]+')\\b','i').test(s.title));
