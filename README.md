@@ -6,6 +6,8 @@ HR, Store & Purchase, Attendance, or general), KPIs named from the workbook itse
 bar / line / combo / pie / doughnut / radar / polar charts. The Overview can include an
 item-wise planned-versus-actual summary when the workbook has clearly matching item and
 plan/actual columns; MIS charts keep different units separate.
+An optional, separate Production Risk & Planning panel also appears when the workbook
+has recognizable part schedule and completion fields.
 
 Runs on any computer, serves everyone on your WiFi/LAN, and needs **no internet** after install.
 
@@ -201,6 +203,15 @@ For email codes, the server sends through Brevo and stores a keyed hash for up t
    KPIs come from the workbook: plan-vs-actual ratios, rejection rate, totals named by their real headers with units
    (Rs Cr/L, pcs, kg, hrs, %), and one KPI per row on summary/MIS sheets.
 6. Charts are chosen from the date, category and numeric columns found; each chart has a type switcher.
+7. The optional Production Risk & Planning panel matches rows by customer and part number, scans
+   matching production-sheet fields for workbook status/shortage/date signals, and lists critical,
+   at-risk, and conflicting/incomplete records separately from the generic KPIs and charts. Green
+   Hollow stock is shown and totaled only from unambiguous per-part values; it is not added to FG/WIP.
+   The status rules are deterministic (no AI-generated analysis), with conservative 3/7-day cover
+   thresholds rather than a dated forecast. BOP physical stock and gap are displayed for review, not
+   treated as available stock when the workbook lacks a closing/available balance. To remove this
+   feature, remove its script include and guarded render call from `static/index.html`, plus
+   `static/production-risk.js`.
 
 ## Security notes
 

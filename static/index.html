@@ -205,6 +205,7 @@ details.card>summary{cursor:pointer;font-weight:700;list-style:none}details.card
 <div id="recaptcha-box"></div>
 <script src="/static/vendor/xlsx.full.min.js"></script>
 <script src="/static/vendor/chart.umd.js"></script>
+<script src="/static/production-risk.js"></script>
 <script>
 const api=async(u,o={})=>{const r=await fetch(u,{credentials:'same-origin',...o});let d=null;try{d=await r.json()}catch(e){}if(!r.ok)throw new Error((d&&d.error)||'Request failed ('+r.status+')');return d};
 const jpost=(u,b)=>api(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
@@ -475,7 +476,7 @@ function renderDash(keepAnim){
  let h=`<div class="hero"><div><div class="eyebrow">Analytics dashboard</div><h2>${esc(fname)}</h2><div class="heroM">${curMeta.at?'Analyzed '+esc(curMeta.at)+(curMeta.by?' by '+esc(curMeta.by):''):''}${thr?'<br>'+esc(thr):''}</div></div><div class="heroR"><span class="chip">${sheets.length} sheets analyzed</span></div></div>`;
  h+='<div class="tbs"><button class="tb'+(ov?' on':'')+'" data-t="ov">Overview</button>'+sheets.map((x,i)=>`<button class="tb${tab===i?' on':''}" data-t="${i}">${esc(x.name.trim())}${x.master?' \u2605':''}</button>`).join('')+'</div>';
  if(s)h+=`<div class="card"><b>${esc(s.name)}</b> \u00b7 ${(DOM[s.dom]||{label:'General business'}).label} (${s.conf}% match)${s.master?' \u00b7 master sheet':''}${s.prot?' \u00b7 protected':''}<div class="mu">${s.title?'Title row: '+esc(s.title)+' \u00b7 ':''}${s.cols.length} columns \u00b7 ${s.rows.length.toLocaleString('en-IN')} rows \u00b7 ${s.totals} footer/total rows set aside \u00b7 ${s.err} error cells</div></div>`;
- if(ov){h+=secs.map(sec=>`<div class="sec"><h3>${esc(sec.title)}</h3><div class="grid g4">${sec.items.map(kpiCard).join('')}</div></div>`).join('')||'<div class="card mu">No numeric figures were found in this workbook.</div>';h+=entityScheduleSummary(sheets)}
+ if(ov){h+=secs.map(sec=>`<div class="sec"><h3>${esc(sec.title)}</h3><div class="grid g4">${sec.items.map(kpiCard).join('')}</div></div>`).join('')||'<div class="card mu">No numeric figures were found in this workbook.</div>';h+=entityScheduleSummary(sheets);if(window.JayshreeProductionRisk)h+=window.JayshreeProductionRisk.render(sheets)}
  else h+='<div class="grid g4">'+(k.length?k.map(kpiCard).join(''):'<div class="card mu">No numeric columns found for KPIs.</div>')+'</div>';
  h+='<div class="grid g2">'+sp.map((p,i)=>`<div class="card"><div class="row"><h3>${esc(p.title)}</h3><select data-c="${i}">${TY.concat(p.sets.length===2?[['combo','Bar + line']]:[]).map(t=>`<option value="${t[0]}"${t[0]===p.type?' selected':''}>${t[1]}</option>`).join('')}</select></div>${ov?`<div class="mu">${esc(p.sheet.trim())}</div>`:''}<div class="ch"><canvas id="c${i}"></canvas></div></div>`).join('')+'</div>';
  h+=det('Data quality notes ('+nt.length+')','<ul class="nt">'+nt.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>')+headCard(ov?sheets:[s]);

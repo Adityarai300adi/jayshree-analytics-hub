@@ -1,0 +1,790 @@
+(function (global) {
+  'use strict';
+
+  const escapeHtml = value => String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+  const normalize = value => String(value == null ? '' : value)
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+  const PART_NO = /part\s*(?:no(?:\.|\b)|number\b|code\b)|product\s*(?:no|number|code)\b|item\s*(?:no|number|code)\b|\bsku\b/i;
+  const PART_COLUMN = new RegExp(PART_NO.source + '|^sr\\.?\\s*no\\.?\\s*2$', 'i');
+  const SCHEDULE_COLUMN = /total\s*schedule|customer\s*schedule|schedule(?:d)?\s*(?:qty|quantity)|(?:planned|target)\s*(?:qty|quantity)/i;
+  const COMPLETION_COLUMN = /(?:total\s*)?completion\s*(?:qty|quantity)|completed\s*(?:qty|quantity)|actual\s*(?:production|output|qty|quantity)|(?:total\s*)?production\s*(?:qty|quantity|output)|produced\s*(?:qty|quantity)/i;
+  const GREEN_HOLLOW_COLUMN = /green\s*hollow.*(?:stock|stack)|total\s*green\s*hollow/i;
+  const RISK_COLUMN = /shortage|reason|status|remarks?|critical|risk|availability|material|hold|delay|due|delivery|dispatch|quality|rejection|block/i;
+  const RISK_QUANTITY_COLUMN = /shortage|shortfall|backlog|pending|hold|rejected|rejection|days to cover|days remaining|gap|variance/i;
+  const SEVERE_SIGNAL = /\bcritical\b|\bshort(?:age|fall)?\b|\bunavailable\b|\bnot available\b|\bno stock\b|\bblocked\b|\boverdue\b|\bdelayed\b|\bon hold\b|\bhold\b/i;
+  const REVIEW_SIGNAL = /\brisk\b|\bwatch\b|\breview\b|\bcheck\b|\bdelay\b|\blate\b|\bpending\b|\bnot in plan\b|\bunplanned\b/i;
+
+  function number(value) {
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    if (typeof value !== 'string') return null;
+    const cleaned = value.replace(/,/g, '').trim();
+    if (!cleaned) return null;
+    const parsed = Number(cleaned);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  function formatQty(value) {
+    const parsed = number(value);
+    return parsed == null ? '—' : parsed.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  }
+
+  function column(sheet, pattern) {
+    return sheet.head.findIndex(header => pattern.test(String(header || '').trim()));
+  }
+
+  function findSheet(sheets, pattern, required) {
+    return sheets.find(sheet =>
+      pattern.test(sheet.name) && required.every(regex => column(sheet, regex) >= 0)
+    );
+  }
+
+  function findSummary(sheets) {
+    const candidates = sheets.filter(sheet =>
+      column(sheet, PART_COLUMN) >= 0 &&
+      column(sheet, SCHEDULE_COLUMN) >= 0 &&
+      column(sheet, COMPLETION_COLUMN) >= 0
+    );
+    candidates.sort((left, right) => {
+      const score = sheet => (/(summ|overview|production plan|part plan)/i.test(sheet.name) ? 10 : 0) +
+        (column(sheet, /^(customer name|customers|customer)$/i) >= 0 ? 2 : 0) +
+        (column(sheet, /days to cover|due date|shortage|balance/i) >= 0 ? 1 : 0);
+      return score(right) - score(left);
+    });
+    return candidates[0] || null;
+  }
+
+  function keyFor(row, customerIndex, partIndex) {
+    const part = normalize(row[partIndex]);
+    if (!part) return '';
+    const customer = customerIndex >= 0 ? normalize(row[customerIndex]) : '';
+    return customer + '|' + part;
+  }
+
+  function addNumeric(target, key, value) {
+    const parsed = number(value);
+    if (parsed == null) return;
+    target[key] = (target[key] == null ? 0 : target[key]) + parsed;
+  }
+
+  function indexSheet(sheet, cols, numericFields, textFields) {
+    const index = new Map();
+    if (!sheet || cols.part < 0) return index;
+    sheet.rows.forEach(row => {
+      const key = keyFor(row, cols.customer, cols.part);
+      if (!key) return;
+      let item = index.get(key);
+      if (!item) {
+        item = { _rows: 0 };
+        index.set(key, item);
+      }
+      item._rows += 1;
+      numericFields.forEach(field => addNumeric(item, field.name, row[field.index]));
+      textFields.forEach(field => {
+        const value = String(row[field.index] == null ? '' : row[field.index]).trim();
+        if (value && !item[field.name]) item[field.name] = value;
+      });
+    });
+    return index;
+  }
+
+  function rowKeyCols(sheet) {
+    return {
+      customer: column(sheet, /^(customer name|customers|customer)$/i),
+      part: column(sheet, PART_COLUMN)
+    };
+  }
+
+  function numericField(sheet, name, pattern) {
+    return { name: name, index: column(sheet, pattern) };
+  }
+
+  function textField(sheet, name, pattern) {
+    return { name: name, index: column(sheet, pattern) };
+  }
+
+  function sumFields(sheet, definitions) {
+    return definitions.filter(field => field.index >= 0);
+  }
+
+  function stringFields(sheet, definitions) {
+    return definitions.filter(field => field.index >= 0);
+  }
+
+  function buildSupportIndex(sheet, numericDefinitions, textDefinitions) {
+    if (!sheet) return new Map();
+    return indexSheet(
+      sheet,
+      rowKeyCols(sheet),
+      sumFields(sheet, numericDefinitions(sheet)),
+      stringFields(sheet, textDefinitions ? textDefinitions(sheet) : [])
+    );
+  }
+
+  function lookup(index, customer, partNo) {
+    return index.get(normalize(customer) + '|' + normalize(partNo)) || null;
+  }
+
+  function findRelatedSheet(sheets, namePattern, requiredColumns, fallbackColumns) {
+    const named = findSheet(sheets, namePattern, requiredColumns);
+    if (named) return named;
+    return sheets.find(sheet =>
+      !/(summ|overview)/i.test(sheet.name) &&
+      requiredColumns.every(regex => column(sheet, regex) >= 0) &&
+      fallbackColumns.some(regex => column(sheet, regex) >= 0)
+    ) || null;
+  }
+
+  function signalSeverity(value, header) {
+    const text = String(value || '').trim();
+    if (!text || number(text) != null) return '';
+    if (/\b(?:no|not|without)\s+(?:critical|shortage|shortfall|delay|hold|risk)\b/i.test(text) ||
+      /\b(?:shortage|shortfall|delay|hold)\b.{0,24}\b(?:resolved|cleared|closed|complete)\b/i.test(text)) return '';
+    if (/\bn\/a\b|\bnot applicable\b/i.test(text) &&
+      /shortage|reason|material|avail/i.test(header)) return 'critical';
+    if (SEVERE_SIGNAL.test(text)) return 'critical';
+    return REVIEW_SIGNAL.test(text) ? 'review' : '';
+  }
+
+  function quantitySignalSeverity(value, header) {
+    if (/gap|variance/i.test(header)) return value === 0 ? '' : 'review';
+    if (value <= 0) return '';
+    if (/shortage|shortfall/i.test(header)) return 'critical';
+    if (/days to cover|days remaining/i.test(header)) return value <= 3 ? 'critical' : value <= 7 ? 'review' : '';
+    return 'review';
+  }
+
+  function buildSourceSignalIndex(sheets) {
+    const index = new Map();
+    sheets.forEach(sheet => {
+      const keyCols = rowKeyCols(sheet);
+      if (keyCols.part < 0) return;
+      const unitColumn = column(sheet, /^(uom|unit|qty unit|quantity unit|unit of measure)$/i);
+      const dateColumns = [];
+      const greenColumns = [];
+      const signalColumns = [];
+      const quantitySignalColumns = [];
+      sheet.head.forEach((header, columnIndex) => {
+        const label = String(header || '').trim();
+        if (/due date|delivery date|dispatch date|required date|commit date/i.test(label)) {
+          dateColumns.push({ index: columnIndex, header: label });
+        }
+        if (GREEN_HOLLOW_COLUMN.test(label)) {
+          greenColumns.push({ index: columnIndex, header: label });
+        }
+        if (RISK_COLUMN.test(label)) {
+          signalColumns.push({ index: columnIndex, header: label });
+        }
+        if (RISK_QUANTITY_COLUMN.test(label)) {
+          quantitySignalColumns.push({ index: columnIndex, header: label });
+        }
+      });
+      if (!dateColumns.length && !greenColumns.length && !signalColumns.length && !quantitySignalColumns.length) return;
+
+      sheet.rows.forEach(row => {
+        const key = keyFor(row, keyCols.customer, keyCols.part);
+        if (!key) return;
+        let facts = index.get(key);
+        if (!facts) {
+          facts = { greenEntries: [], signals: [], metrics: [], dates: [], seenGreen: new Set(), seenSignals: new Set(), seenMetrics: new Set(), seenDates: new Set() };
+          index.set(key, facts);
+        }
+        dateColumns.forEach(item => {
+          const raw = row[item.index];
+          const value = raw instanceof Date && !isNaN(+raw)
+            ? raw.toLocaleDateString('en-IN')
+            : typeof raw === 'string' ? raw.trim() : '';
+          if (!value) return;
+          const identity = sheet.name + '|' + item.header + '|' + value;
+          if (facts.seenDates.has(identity)) return;
+          facts.seenDates.add(identity);
+          facts.dates.push({ sheet: sheet.name, header: item.header, value: value });
+        });
+        greenColumns.forEach(item => {
+          const value = number(row[item.index]);
+          if (value == null) return;
+          const unitExplicit = unitColumn >= 0 && row[unitColumn] != null && String(row[unitColumn]).trim() !== '';
+          const unit = unitExplicit ? String(row[unitColumn]).trim() : 'workbook units';
+          const identity = sheet.name + '|' + item.header + '|' + value + '|' + normalize(unit);
+          if (facts.seenGreen.has(identity)) return;
+          facts.seenGreen.add(identity);
+          facts.greenEntries.push({ sheet: sheet.name, header: item.header, value: value, unit: unit, unitExplicit: unitExplicit });
+        });
+        signalColumns.forEach(item => {
+          const value = String(row[item.index] == null ? '' : row[item.index]).trim();
+          const severity = signalSeverity(value, item.header);
+          if (!severity) return;
+          const identity = sheet.name + '|' + item.header + '|' + value;
+          if (facts.seenSignals.has(identity)) return;
+          facts.seenSignals.add(identity);
+          facts.signals.push({ sheet: sheet.name, header: item.header, value: value, severity: severity });
+        });
+        quantitySignalColumns.forEach(item => {
+          const value = number(row[item.index]);
+          if (value == null) return;
+          const severity = quantitySignalSeverity(value, item.header);
+          if (!severity) return;
+          const identity = sheet.name + '|' + item.header + '|' + value;
+          if (facts.seenMetrics.has(identity)) return;
+          facts.seenMetrics.add(identity);
+          facts.metrics.push({ sheet: sheet.name, header: item.header, value: value, severity: severity });
+        });
+      });
+    });
+
+    index.forEach(facts => {
+      const distinctValues = new Map();
+      facts.greenEntries.forEach(entry => {
+        distinctValues.set(entry.value + '|' + normalize(entry.unit), entry);
+      });
+      facts.greenHollowStock = distinctValues.size === 1 ? facts.greenEntries[0].value : null;
+      facts.greenHollowUnit = distinctValues.size === 1 ? facts.greenEntries[0].unit : 'workbook units';
+      facts.greenHollowUnitExplicit = distinctValues.size === 1 && facts.greenEntries[0].unitExplicit;
+      facts.greenHollowConflict = distinctValues.size > 1;
+      delete facts.seenGreen;
+      delete facts.seenSignals;
+      delete facts.seenMetrics;
+      delete facts.seenDates;
+    });
+    return index;
+  }
+
+  function sourceFactsFor(index, customer, partNo) {
+    return index.get(normalize(customer) + '|' + normalize(partNo)) || {
+      greenHollowStock: null,
+      greenHollowUnit: 'workbook units',
+      greenHollowUnitExplicit: false,
+      greenHollowConflict: false,
+      greenEntries: [],
+      signals: [],
+      metrics: [],
+      dates: []
+    };
+  }
+
+  function buildBopRows(sheet) {
+    if (!sheet) return [];
+    const description = column(sheet, /part description|material description|raw material|^material$|^item description$/i);
+    if (description < 0) return [];
+    const code = column(sheet, /rm code|material code|^item code$/i);
+    const available = column(sheet, /available|avl|closing stock|^closing$/i);
+    const physical = column(sheet, /^physical$|physical stock/i);
+    const gap = column(sheet, /^gap$|stock gap/i);
+    const unit = column(sheet, /^uom$|^unit$/i);
+
+    return sheet.rows.map(row => ({
+      code: code >= 0 ? row[code] : '',
+      description: row[description],
+      available: available >= 0 ? number(row[available]) : null,
+      physical: physical >= 0 ? number(row[physical]) : null,
+      gap: gap >= 0 ? number(row[gap]) : null,
+      unit: unit >= 0 ? row[unit] : ''
+    })).filter(item => String(item.description == null ? '' : item.description).trim());
+  }
+
+  function bopMatches(part, bopRows) {
+    if (!bopRows.length) return 'BOP sheet unavailable';
+    const names = [part.innerMaterial, part.outerMaterial, part.yarnMaterial]
+      .filter(Boolean)
+      .map(value => ({ label: value, key: normalize(value) }));
+    const matches = [];
+    names.forEach(material => {
+      const match = bopRows.find(item => normalize(item.description) === material.key);
+      if (match) {
+        const stockLabel = match.available == null
+          ? 'book stock unavailable'
+          : 'book stock ' + formatQty(match.available) + (match.unit ? ' ' + match.unit : '');
+        const physicalLabel = match.physical == null
+          ? ''
+          : '; physical ' + formatQty(match.physical) + (match.unit ? ' ' + match.unit : '');
+        matches.push(material.label + ': ' + stockLabel + physicalLabel);
+      }
+    });
+    return matches.length ? matches.join('; ') : 'No exact material match in BOP';
+  }
+
+  function statusFor(part) {
+    if (part.sourceMismatch) return 'Review data';
+    if (part.schedule == null || part.completion == null) return 'Incomplete data';
+    if (part.schedule === 0 && part.completion === 0) return 'No schedule';
+    const outstanding = part.remaining > 0 || part.dispatchGap > 0;
+    if (outstanding && (part.materialIssue || part.sourceCritical)) return 'Critical';
+    if (part.remaining > 0 && part.daysCover != null && part.daysCover <= 3) return 'Critical';
+    if (outstanding && part.greenHollowShortfall > 0 &&
+      (part.greenHollowStock === 0 || (part.daysCover != null && part.daysCover <= 3))) return 'Critical';
+    if (part.dispatchGap > 0) return 'At risk';
+    if (part.greenHollowShortfall > 0) return 'At risk';
+    if (part.explicitPlanIssue) return 'At risk';
+    if (outstanding && part.sourceReview) return 'At risk';
+    if (part.remaining > 0 && part.daysCover != null && part.daysCover <= 7) return 'At risk';
+    if (part.remaining === 0 && part.schedule > 0) return 'Complete';
+    if (part.dispatchGap === 0 && part.dispatchGapKnown) return 'On track';
+    return 'Monitor';
+  }
+
+  function recommendationFor(part) {
+    const plan = part.productionPlan;
+    const planLabel = plan == null ? '' : ' Workbook plan: ' + formatQty(plan) + ' ' + part.unit + '.';
+    if (part.status === 'Review data') {
+      return 'Reconcile conflicting workbook source values before setting priorities.';
+    }
+    if (part.status === 'Critical') {
+      const reason = part.shortageReason ? ' Resolve workbook shortage: ' + part.shortageReason + '.' : '';
+      const greenAction = part.greenHollowShortfall > 0
+        ? ' Green Hollow stock is short by ' + formatQty(part.greenHollowShortfall) + ' ' + part.greenHollowUnit + '.'
+        : '';
+      return 'Priority 1: verify material availability and release only a confirmed production plan.' +
+        greenAction + reason + planLabel;
+    }
+    if (part.status === 'At risk') {
+      const packing = part.packingBalance > 0
+        ? ' Clear packing balance of ' + formatQty(part.packingBalance) + ' ' + part.unit + '.'
+        : '';
+      const greenAction = part.greenHollowShortfall > 0
+        ? ' Green Hollow stock is below remaining production by ' + formatQty(part.greenHollowShortfall) + ' ' + part.greenHollowUnit + '.'
+        : '';
+      return 'Prioritize the remaining schedule against dispatch needs; confirm workbook due dates and capacity.' +
+        greenAction + packing + planLabel;
+    }
+    if (part.status === 'Incomplete data') {
+      return 'Check missing schedule or completion values in the source workbook before planning.';
+    }
+    if (part.status === 'No schedule') {
+      return 'No scheduled quantity found; do not create a new production run from this row.';
+    }
+    if (part.status === 'Complete') {
+      return 'Schedule is complete; verify dispatch and finished-goods records.';
+    }
+    if (part.status === 'On track') {
+      return 'Maintain the current workbook plan and monitor finished-goods and packing balances.' + planLabel;
+    }
+    return 'Review current stock, dispatch needs, due dates, and capacity before changing the workbook plan.' + planLabel;
+  }
+
+  function statusClass(status) {
+    if (status === 'Critical') return 'l';
+    if (status === 'At risk' || status === 'Review data' || status === 'Incomplete data') return 'm';
+    return '';
+  }
+
+  function renderBop(bopRows) {
+    if (!bopRows.length) return '';
+    const rows = bopRows.map(item => {
+      const stock = item.available == null
+        ? '—'
+        : formatQty(item.available) + (item.unit ? ' ' + escapeHtml(item.unit) : '');
+      const physical = item.physical == null
+        ? '—'
+        : formatQty(item.physical) + (item.unit ? ' ' + escapeHtml(item.unit) : '');
+      const gap = item.gap == null
+        ? '—'
+        : formatQty(item.gap) + (item.unit ? ' ' + escapeHtml(item.unit) : '');
+      const state = item.available == null
+        ? 'Physical only / availability not confirmed'
+        : 'Workbook availability field';
+      return '<tr><td>' + escapeHtml(item.code || '—') + '</td><td>' +
+        escapeHtml(item.description) + '</td><td>' + stock + '</td><td>' +
+        physical + '</td><td>' + gap + '</td><td>' + state + '</td></tr>';
+    }).join('');
+    return '<details class="production-risk-bop"><summary>BOP raw-material inventory (' +
+      bopRows.length + ' materials)</summary><p class="sm" style="margin:8px 0">BOP stock is shown separately: raw-material inventory is not added to part WIP, finished goods, or dispatch totals. Physical quantity and gap are not treated as free stock when the workbook has no closing/available balance.</p>' +
+      '<div class="tw"><table><thead><tr><th>Material code</th><th>Material</th><th>Closing / available</th><th>Physical</th><th>Gap</th><th>Interpretation</th></tr></thead><tbody>' +
+      rows + '</tbody></table></div></details>';
+  }
+
+  function greenHollowText(part) {
+    if (part.greenHollowConflict) {
+      return 'Conflicting values: ' + part.greenHollowEntries
+        .map(entry => entry.sheet + ' ' + formatQty(entry.value) + ' ' + entry.unit).join('; ');
+    }
+    if (part.greenHollowStock == null) return '—';
+    const sources = Array.from(new Set(part.greenHollowEntries.map(entry => entry.sheet)));
+    return formatQty(part.greenHollowStock) + ' ' + part.greenHollowUnit +
+      (sources.length ? ' (' + sources.join(', ') + ')' : '');
+  }
+
+  function sourceEvidenceText(part) {
+    const signals = part.sourceSignals.map(item =>
+      item.sheet + ' / ' + item.header + ': ' + item.value
+    );
+    const metrics = part.sourceMetrics.map(item =>
+      item.sheet + ' / ' + item.header + ': ' + formatQty(item.value)
+    );
+    const dates = part.sourceDates.map(item =>
+      item.sheet + ' / ' + item.header + ': ' + item.value
+    );
+    return signals.concat(metrics, dates).join('; ') || '—';
+  }
+
+  function searchablePartText(part, extra) {
+    return [
+      part.customer, part.partName, part.partNo, part.schedule, part.completion,
+      part.remaining, part.status, part.shortageReason, part.recommendation,
+      part.bopCheck, part.summaryWip, greenHollowText(part), sourceEvidenceText(part), extra
+    ].join(' ').toLowerCase();
+  }
+
+  function renderPriorityParts(parts) {
+    const priority = parts.filter(part =>
+      part.status === 'Critical' || part.status === 'At risk' ||
+      part.status === 'Review data' || part.status === 'Incomplete data'
+    );
+    const rank = { Critical: 0, 'At risk': 1, 'Review data': 2, 'Incomplete data': 3 };
+    priority.sort((left, right) =>
+      rank[left.status] - rank[right.status] ||
+      (left.daysCover == null ? Infinity : left.daysCover) -
+        (right.daysCover == null ? Infinity : right.daysCover) ||
+      right.dispatchGap - left.dispatchGap
+    );
+    const criticalCount = priority.filter(part => part.status === 'Critical').length;
+    const atRiskCount = priority.filter(part => part.status === 'At risk').length;
+    const reviewCount = priority.length - criticalCount - atRiskCount;
+    if (!priority.length) {
+      return '<div class="card" style="margin:12px 0"><h3>Priority &amp; review parts</h3>' +
+        '<div class="sm">No parts currently meet the workbook-based critical or at-risk rules.</div></div>';
+    }
+    const rows = priority.map(part => {
+      const evidence = sourceEvidenceText(part);
+      return '<tr data-production-risk-priority-row data-search="' +
+        escapeHtml(searchablePartText(part, '')) + '">' +
+        '<td>' + escapeHtml(part.customer || '—') + '</td>' +
+        '<td>' + escapeHtml(part.partNo) + '<div class="sm">' + escapeHtml(part.partName || '') + '</div></td>' +
+        '<td>' + formatQty(part.remaining) + ' ' + escapeHtml(part.unit) + '</td>' +
+        '<td>' + escapeHtml(greenHollowText(part)) +
+          (part.greenHollowShortfall > 0 ? '<div class="sm">Short by ' + formatQty(part.greenHollowShortfall) + ' ' + escapeHtml(part.greenHollowUnit) + '</div>' : '') + '</td>' +
+        '<td>' + formatQty(part.daysCover) + '</td>' +
+        '<td><span class="bd ' + statusClass(part.status) + '">' + escapeHtml(part.status) + '</span></td>' +
+        '<td>' + escapeHtml(part.shortageReason || 'Workbook risk signal') + '</td>' +
+        '<td>' + escapeHtml(evidence) + '</td>' +
+        '<td>' + escapeHtml(part.recommendation) + '</td></tr>';
+    }).join('');
+    return '<div class="card" style="margin:12px 0"><h3>Priority &amp; review parts (' + criticalCount + ' critical, ' + atRiskCount + ' at risk, ' + reviewCount + ' review)</h3>' +
+      '<div class="sm" style="margin:4px 0 10px">Every critical, at-risk, or source-data review part identified by deterministic workbook rules is listed here.</div>' +
+      '<div class="tw"><table><thead><tr><th>Customer</th><th>Part No. / Name</th><th>Remaining</th><th>Green Hollow Stock</th><th>Days of cover</th><th>Risk status</th><th>Workbook reason</th><th>Other sheet evidence</th><th>Recommended action</th></tr></thead><tbody>' +
+      rows + '</tbody></table></div></div>';
+  }
+
+  function render(sheets) {
+    if (!Array.isArray(sheets) || !sheets.length) return '';
+    const summary = findSummary(sheets);
+    if (!summary) return '';
+
+    const summaryCols = rowKeyCols(summary);
+    const scheduleCol = column(summary, SCHEDULE_COLUMN);
+    const completionCol = column(summary, COMPLETION_COLUMN);
+    const balanceCol = column(summary, /^balance$/i);
+    const summaryFgCol = column(summary, /avail.*(?:fg|finished goods)|available.*fg|closing stock fg|fg.*(?:stock|available)/i);
+    const summaryWipCols = summary.head.map((header, index) => ({ header: header, index: index }))
+      .filter(item => /wip|work in process/i.test(String(item.header || '')) &&
+        !/wt|kg|value/i.test(String(item.header || '')));
+    const daysCol = column(summary, /days to cover/i);
+    const reasonCol = column(summary, /reason of shortage|reson of shortage/i);
+    const customerCol = column(summary, /^(customer name|customers|customer)$/i);
+    const partCol = column(summary, PART_COLUMN);
+    const partNameCol = column(summary, /^part name$/i);
+    const unitCol = column(summary, /^(uom|unit|unit of measure)$/i);
+    const todayPlanCol = column(summary, /^today plan$/i);
+    const innerMaterialCol = column(summary, /^inner compound$/i);
+    const outerMaterialCol = column(summary, /^outer compound$/i);
+    const yarnMaterialCol = column(summary, /^yarn name$/i);
+
+    const dispatchSheet = findRelatedSheet(sheets, /dispatch/i, [PART_COLUMN], [/balance|av fg|available.*fg|dispatch/i]);
+    const productionSheet = findRelatedSheet(sheets, /working production|production|manufactur/i, [PART_COLUMN], [/need to production|production plan|actual production|production wip/i]);
+    const packingSheet = findRelatedSheet(sheets, /packing/i, [PART_COLUMN], [/packing|packed/i]);
+    const clSheet = findRelatedSheet(sheets, /cl\.?\s*wip/i, [PART_COLUMN], [/green tube|cured tube|secondary|inspection/i]);
+    const bopDescription = /part description|material description|raw material|^material$|^item description$/i;
+    const bopSheet = findRelatedSheet(sheets, /bop/i, [bopDescription], [/closing|available|physical|stock/i]);
+
+    const dispatchIndex = buildSupportIndex(
+      dispatchSheet,
+      sheet => [
+        numericField(sheet, 'balance', /^balance$/i),
+        numericField(sheet, 'availableFg', /^av fg$|available.*fg/i),
+        numericField(sheet, 'availableWip', /^av wip$|available.*wip/i)
+      ],
+      sheet => []
+    );
+    const productionIndex = buildSupportIndex(
+      productionSheet,
+      sheet => [
+        numericField(sheet, 'productionPlan', /need to production|production plan/i),
+        numericField(sheet, 'productionWip', /^av wip$|available.*wip/i)
+      ],
+      sheet => []
+    );
+    const productionPlanCol = productionSheet
+      ? column(productionSheet, /need to production|production plan/i)
+      : -1;
+    const useProductionPlan = productionPlanCol >= 0;
+    const planSourceLabel = useProductionPlan
+      ? productionSheet.head[productionPlanCol]
+      : todayPlanCol >= 0 ? summary.head[todayPlanCol] : 'Workbook plan';
+    const packingIndex = buildSupportIndex(
+      packingSheet,
+      sheet => [
+        numericField(sheet, 'packingBalance', /total bal sch for packing|balance.*packing/i),
+        numericField(sheet, 'packingWip', /^wip qty$/i),
+        numericField(sheet, 'packingCompletion', /total completion qty/i)
+      ],
+      sheet => []
+    );
+
+    const clStageIndexes = clSheet ? rowKeyCols(clSheet) : null;
+    const clStages = clSheet
+      ? clSheet.head.map((header, index) => ({ header: header, index: index }))
+        .filter(item => /green tube|cured tube|secondary|inspection|packing|roof|rejection/i.test(item.header) &&
+          !/wt|kg|total/i.test(item.header))
+      : [];
+    const clIndex = new Map();
+    if (clSheet && clStageIndexes.part >= 0) {
+      clSheet.rows.forEach(row => {
+        const key = keyFor(row, clStageIndexes.customer, clStageIndexes.part);
+        if (!key) return;
+        const stages = clIndex.get(key) || {};
+        clStages.forEach(stage => addNumeric(stages, stage.header, row[stage.index]));
+        clIndex.set(key, stages);
+      });
+    }
+
+    const bopRows = buildBopRows(bopSheet);
+    const sourceSignalIndex = buildSourceSignalIndex(sheets);
+    const parts = [];
+    summary.rows.forEach(row => {
+      const partNo = row[partCol];
+      if (partNo == null || String(partNo).trim() === '') return;
+      const customer = customerCol >= 0 ? row[customerCol] : '';
+      const schedule = number(row[scheduleCol]);
+      const completion = number(row[completionCol]);
+      const dispatch = lookup(dispatchIndex, customer, partNo);
+      const production = lookup(productionIndex, customer, partNo);
+      const packing = lookup(packingIndex, customer, partNo);
+      const dispatchBalance = dispatch && dispatch.balance != null ? dispatch.balance : null;
+      const availableFg = dispatch && dispatch.availableFg != null
+        ? dispatch.availableFg
+        : summaryFgCol >= 0 ? number(row[summaryFgCol]) : null;
+      const dispatchGapKnown = dispatchBalance != null && availableFg != null;
+      const dispatchGap = dispatchGapKnown ? Math.max(dispatchBalance - availableFg, 0) :
+        (number(row[balanceCol]) == null ? null : Math.max(number(row[balanceCol]), 0));
+      const summaryBalance = number(row[balanceCol]);
+      const calculatedDispatchGap = dispatchGapKnown ? Math.max(dispatchBalance - availableFg, 0) : null;
+      const sourceFacts = sourceFactsFor(sourceSignalIndex, customer, partNo);
+      const greenHollowStock = sourceFacts.greenHollowStock;
+      const remaining = schedule == null || completion == null ? null : Math.max(schedule - completion, 0);
+      const partUnitExplicit = unitCol >= 0 && row[unitCol] != null && String(row[unitCol]).trim() !== '';
+      const greenHollowComparable = (partUnitExplicit && sourceFacts.greenHollowUnitExplicit &&
+        normalize(row[unitCol]) === normalize(sourceFacts.greenHollowUnit)) ||
+        (!partUnitExplicit && !sourceFacts.greenHollowUnitExplicit);
+      const greenHollowShortfall = greenHollowStock == null || remaining == null || !greenHollowComparable
+        ? 0
+        : Math.max(remaining - greenHollowStock, 0);
+      const sourceMismatch = sourceFacts.greenHollowConflict ||
+        (summaryBalance != null && calculatedDispatchGap != null &&
+          Math.abs(summaryBalance - calculatedDispatchGap) > Math.max(1, Math.abs(summaryBalance) * 0.01));
+      const reason = reasonCol >= 0 ? String(row[reasonCol] == null ? '' : row[reasonCol]).trim() : '';
+      const summaryWip = summaryWipCols.map(item => {
+        const value = number(row[item.index]);
+        return value == null ? '' : String(item.header) + ': ' + formatQty(value);
+      }).filter(Boolean).join('; ');
+      const part = {
+        customer: customer,
+        partName: partNameCol >= 0 ? row[partNameCol] : '',
+        partNo: partNo,
+        schedule: schedule,
+        completion: completion,
+        remaining: remaining,
+        greenHollowStock: greenHollowStock,
+        greenHollowUnit: sourceFacts.greenHollowUnit,
+        greenHollowUnitExplicit: sourceFacts.greenHollowUnitExplicit,
+        greenHollowComparable: greenHollowComparable,
+        greenHollowConflict: sourceFacts.greenHollowConflict,
+        greenHollowEntries: sourceFacts.greenEntries,
+        greenHollowShortfall: greenHollowShortfall,
+        daysCover: daysCol >= 0 ? number(row[daysCol]) : null,
+        unit: unitCol >= 0 && row[unitCol] ? row[unitCol] : 'pcs',
+        shortageReason: reason,
+        materialIssue: /(?:\bn\/a\b|\bshort(?:age)?\b|\bunavailable\b|\bnot available\b|\bno stock\b|\bmissing\b)/i.test(reason),
+        explicitPlanIssue: /\bnot in plan\b|\bunplanned\b/i.test(reason),
+        sourceMismatch: sourceMismatch,
+        sourceSignals: sourceFacts.signals,
+        sourceMetrics: sourceFacts.metrics,
+        sourceDates: sourceFacts.dates,
+        sourceCritical: sourceFacts.signals.some(signal => signal.severity === 'critical') ||
+          sourceFacts.metrics.some(metric => metric.severity === 'critical'),
+        sourceReview: sourceFacts.signals.some(signal => signal.severity === 'review') ||
+          sourceFacts.metrics.some(metric => metric.severity === 'review'),
+        dispatchBalance: dispatchBalance,
+        availableFg: availableFg,
+        availableWip: dispatch && dispatch.availableWip != null ? dispatch.availableWip : null,
+        dispatchGap: dispatchGap == null ? 0 : dispatchGap,
+        dispatchGapKnown: dispatchGapKnown || summaryBalance != null,
+        summaryWip: summaryWip,
+        productionPlan: useProductionPlan
+          ? (production && production.productionPlan != null ? production.productionPlan : null)
+          : (todayPlanCol >= 0 ? number(row[todayPlanCol]) : null),
+        productionWip: production && production.productionWip != null ? production.productionWip : null,
+        packingBalance: packing && packing.packingBalance != null ? packing.packingBalance : 0,
+        packingWip: packing && packing.packingWip != null ? packing.packingWip : null,
+        packingCompletion: packing && packing.packingCompletion != null ? packing.packingCompletion : null,
+        clStages: clIndex.get(keyFor(row, summaryCols.customer, summaryCols.part)) || {},
+        innerMaterial: innerMaterialCol >= 0 ? String(row[innerMaterialCol] || '').trim() : '',
+        outerMaterial: outerMaterialCol >= 0 ? String(row[outerMaterialCol] || '').trim() : '',
+        yarnMaterial: yarnMaterialCol >= 0 ? String(row[yarnMaterialCol] || '').trim() : ''
+      };
+      part.bopCheck = bopMatches(part, bopRows);
+      part.status = statusFor(part);
+      part.recommendation = recommendationFor(part);
+      parts.push(part);
+    });
+
+    if (!parts.length) return '';
+    const criticalCount = parts.filter(part => part.status === 'Critical').length;
+    const riskCount = parts.filter(part => part.status === 'At risk').length;
+    const priorityCount = parts.filter(part =>
+      part.status === 'Critical' || part.status === 'At risk' ||
+      part.status === 'Review data' || part.status === 'Incomplete data'
+    ).length;
+    const planByUnit = new Map();
+    parts.forEach(part => {
+      const plan = part.productionPlan;
+      if (plan != null) {
+        const unit = String(part.unit || 'pcs');
+        planByUnit.set(unit, (planByUnit.get(unit) || 0) + plan);
+      }
+    });
+    const gapByUnit = new Map();
+    parts.forEach(part => {
+      if (part.dispatchGap > 0) {
+        const unit = String(part.unit || 'pcs');
+        gapByUnit.set(unit, (gapByUnit.get(unit) || 0) + part.dispatchGap);
+      }
+    });
+    const gapLabel = gapByUnit.size
+      ? Array.from(gapByUnit.entries()).map(entry => formatQty(entry[1]) + ' ' + escapeHtml(entry[0])).join(' / ')
+      : '0';
+    const anyPlan = parts.some(part => part.productionPlan != null);
+    const planLabel = planByUnit.size
+      ? Array.from(planByUnit.entries()).map(entry => formatQty(entry[1]) + ' ' + escapeHtml(entry[0])).join(' / ')
+      : 'Not provided';
+    const greenByUnit = new Map();
+    parts.forEach(part => {
+      if (part.greenHollowStock == null || part.greenHollowConflict) return;
+      const unit = String(part.greenHollowUnit || 'workbook units');
+      greenByUnit.set(unit, (greenByUnit.get(unit) || 0) + part.greenHollowStock);
+    });
+    const greenLabel = greenByUnit.size
+      ? Array.from(greenByUnit.entries()).map(entry => formatQty(entry[1]) + ' ' + escapeHtml(entry[0])).join(' / ')
+      : 'Not provided';
+    const greenIncluded = parts.filter(part => part.greenHollowStock != null && !part.greenHollowConflict).length;
+
+    const tableRows = parts.map(part => {
+      const completionPct = part.schedule > 0 && part.completion != null
+        ? formatQty((part.completion / part.schedule) * 100) + '%'
+        : '—';
+      const plan = part.productionPlan;
+      const clText = Object.keys(part.clStages).filter(key => part.clStages[key] != null && part.clStages[key] !== 0)
+        .map(key => key + ': ' + formatQty(part.clStages[key])).join('; ') || '—';
+      const dispatchText = [
+        'Balance ' + formatQty(part.dispatchBalance),
+        'FG ' + formatQty(part.availableFg),
+        'WIP ' + formatQty(part.availableWip)
+      ].join('; ');
+      const packingText = [
+        'Balance ' + formatQty(part.packingBalance),
+        'WIP ' + formatQty(part.packingWip)
+      ].join('; ');
+      const evidenceText = sourceEvidenceText(part);
+      const searchable = searchablePartText(part, clText);
+      return '<tr data-production-risk-row data-search="' + escapeHtml(searchable.toLowerCase()) + '">' +
+        '<td>' + escapeHtml(part.customer || '—') + '</td>' +
+        '<td>' + escapeHtml(part.partNo) + '<div class="sm">' + escapeHtml(part.partName || '') + '</div></td>' +
+        '<td>' + formatQty(part.schedule) + '</td>' +
+        '<td>' + formatQty(part.completion) + '</td>' +
+        '<td>' + formatQty(part.remaining) + '</td>' +
+        '<td>' + escapeHtml(greenHollowText(part)) +
+          (part.greenHollowShortfall > 0 ? '<div class="sm">Short by ' + formatQty(part.greenHollowShortfall) + ' ' + escapeHtml(part.unit) + '</div>' : '') + '</td>' +
+        '<td>' + escapeHtml(part.unit) + '</td>' +
+        '<td>' + completionPct + '</td>' +
+        '<td><span class="bd ' + statusClass(part.status) + '">' + escapeHtml(part.status) + '</span>' +
+          (part.shortageReason ? '<div class="sm">' + escapeHtml(part.shortageReason) + '</div>' : '') + '</td>' +
+        '<td>' + dispatchText + '<div class="sm">Uncovered: ' + formatQty(part.dispatchGap) + '</div></td>' +
+        '<td>' + escapeHtml(clText) + '</td>' +
+        '<td>' + packingText + '</td>' +
+        '<td>' + (part.summaryWip ? escapeHtml(part.summaryWip) : '—') +
+          (part.productionWip == null ? '' : '<div class="sm">Production AV WIP: ' + formatQty(part.productionWip) + '</div>') +
+          (plan == null ? '' : '<div class="sm">Plan: ' + formatQty(plan) + '</div>') + '</td>' +
+        '<td>' + escapeHtml(evidenceText) + '</td>' +
+        '<td>' + escapeHtml(part.bopCheck) + '</td>' +
+        '<td>' + escapeHtml(part.recommendation) + '</td></tr>';
+    }).join('');
+
+    const evidenceSheetNames = sheets.filter(sheet => {
+      const keyCols = rowKeyCols(sheet);
+      return keyCols.part >= 0 && sheet.head.some(header =>
+        GREEN_HOLLOW_COLUMN.test(String(header || '')) ||
+        RISK_COLUMN.test(String(header || '')) ||
+        /due date|delivery date|dispatch date|required date|commit date/i.test(String(header || ''))
+      );
+    }).map(sheet => sheet.name);
+    const sourceNames = [
+      summary.name,
+      dispatchSheet ? dispatchSheet.name : '',
+      productionSheet ? productionSheet.name : '',
+      packingSheet ? packingSheet.name : '',
+      clSheet ? clSheet.name : '',
+      bopSheet ? bopSheet.name : '',
+      ...evidenceSheetNames
+    ].filter(Boolean).filter((name, index, list) => list.indexOf(name) === index).join(', ');
+
+    return '<section class="production-risk" style="margin-top:24px">' +
+      '<div class="sh"><div><h2>Production Risk &amp; Planning</h2>' +
+      '<div class="sm">Separate, source-backed view based on: ' + escapeHtml(sourceNames) + '</div></div></div>' +
+      '<div class="grid g4" style="margin:12px 0">' +
+      '<div class="card kpi"><div class="n">Critical parts</div><div class="v">' + criticalCount + '</div><div class="n">Workbook shortage / urgent cover</div></div>' +
+      '<div class="card kpi"><div class="n">At-risk parts</div><div class="v">' + riskCount + '</div><div class="n">Workbook cover rules</div></div>' +
+      '<div class="card kpi"><div class="n">Uncovered dispatch qty</div><div class="v">' + gapLabel + '</div><div class="n">Dispatch balance less available FG</div></div>' +
+      '<div class="card kpi"><div class="n">Workbook production plan</div><div class="v">' +
+        (anyPlan ? planLabel : 'Not provided') + '</div><div class="n">Source field: ' + escapeHtml(planSourceLabel) + '</div></div>' +
+      '<div class="card kpi"><div class="n">Green Hollow stock</div><div class="v">' + greenLabel + '</div><div class="n">Sum of ' + greenIncluded + ' unambiguous per-part values</div></div></div>' +
+      '<div class="sm" style="margin:0 0 10px">Remaining = Total Schedule − Total Completion Qty. Dispatch uncovered = Dispatch Balance − Available FG when both fields exist; otherwise the Summary Balance is shown. Green Hollow stock is reported separately and is never added to FG or WIP. A Green Hollow shortfall is compared with Remaining only when both UOMs match or are both absent; confirm workbook units before planning.</div>' +
+      '<div style="display:flex;gap:10px;align-items:center;margin:10px 0">' +
+      '<input type="search" data-production-risk-search placeholder="Search customer, part number, status, material, or action..." aria-label="Search production risk parts" style="max-width:460px;width:100%">' +
+      '<span class="sm" data-production-risk-count>' + parts.length + ' parts · ' + priorityCount + ' priority/review</span></div>' +
+      renderPriorityParts(parts) +
+      '<div class="tw"><table><thead><tr><th>Customer</th><th>Part No. / Name</th><th>Total Schedule</th><th>Total Completion Qty</th><th>Remaining</th><th>Green Hollow Stock</th><th>Unit</th><th>Completion</th><th>Status</th><th>Dispatch: balance / FG / WIP</th><th>CL WIP stages</th><th>Packing: balance / WIP</th><th>Other WIP / plan (not summed)</th><th>Other sheet evidence / dates</th><th>BOP material check</th><th>Planning action</th></tr></thead><tbody>' +
+      tableRows + '</tbody></table></div>' +
+      '<details style="margin-top:10px"><summary>Deterministic rules and planning limits</summary><p class="sm">This section uses fixed rules and workbook values only; no AI-generated analysis is used. It checks matching customer/part rows for shortage, status, remarks, availability, material, due-date, and delivery-date fields across the workbook. Critical: an explicit unresolved shortage signal with work remaining, or 3 or fewer workbook days of cover; a Green Hollow shortfall becomes Critical when stock is zero or cover is 3 days or less. At risk: uncovered dispatch, Green Hollow stock below remaining quantity, a plan warning, a review signal, or 7 or fewer days of cover. Green Hollow values from conflicting sources are shown for review and excluded from totals. Stock is compared to remaining quantity only as a workbook-based indicator; it is not added to FG/WIP. The 3/7-day defaults are not a dated forecast. Capacity, lead time, and material allocation are never invented. WIP stages remain separate to avoid double counting.</p></details>' +
+      renderBop(bopRows) +
+      '</section>';
+  }
+
+  global.JayshreeProductionRisk = { render: render };
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('input', event => {
+      const input = event.target;
+      if (!input || !input.matches('[data-production-risk-search]')) return;
+      const section = input.closest('.production-risk');
+      if (!section) return;
+      const query = normalize(input.value);
+      const rows = Array.from(section.querySelectorAll('[data-production-risk-row]'));
+      const priorityRows = Array.from(section.querySelectorAll('[data-production-risk-priority-row]'));
+      let visible = 0;
+      let visiblePriority = 0;
+      rows.concat(priorityRows).forEach(row => {
+        const show = !query || normalize(row.getAttribute('data-search')).indexOf(query) >= 0;
+        row.hidden = !show;
+        if (show && row.hasAttribute('data-production-risk-row')) visible += 1;
+        if (show && row.hasAttribute('data-production-risk-priority-row')) visiblePriority += 1;
+      });
+      const count = section.querySelector('[data-production-risk-count]');
+      if (count) count.textContent = visible + ' of ' + rows.length + ' parts · ' + visiblePriority + ' priority';
+    });
+  }
+})(window);
