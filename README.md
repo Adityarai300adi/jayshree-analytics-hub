@@ -3,7 +3,9 @@
 Upload any Excel workbook (protected or not) and get an automatic business dashboard:
 cleaned data, master-sheet detection, business-area detection (Sales, Finance, Production,
 HR, Store & Purchase, Attendance, or general), KPIs named from the workbook itself, and
-bar / line / combo / pie / doughnut / radar / polar charts.
+bar / line / combo / pie / doughnut / radar / polar charts. The Overview can include an
+item-wise planned-versus-actual summary when the workbook has clearly matching item and
+plan/actual columns; MIS charts keep different units separate.
 
 Runs on any computer, serves everyone on your WiFi/LAN, and needs **no internet** after install.
 
