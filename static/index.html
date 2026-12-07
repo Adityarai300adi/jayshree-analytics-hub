@@ -496,7 +496,7 @@ function draw(i){
   if(t==='combo'){o.type=j?'line':'bar';o.yAxisID=j?'y1':'y';if(j)o.order=0}return o});
  const sc=(circ||t==='radar')?{}:{x:{stacked:t==='stack'},y:{stacked:t==='stack',beginAtZero:true}};
  if(t==='combo')sc.y1={position:'right',grid:{drawOnChartArea:false},beginAtZero:true};
- charts[i]=new Chart($('#c'+i),{type:({hbar:'bar',stack:'bar',combo:'bar',area:'line'})[t]||t,data:{labels:p.labels,datasets:ds},options:{indexAxis:t==='hbar'?'y':'x',responsive:true,maintainAspectRatio:false,scales:sc,plugins:{legend:{display:circ||sets.length>1,position:circ?'right':'top'}}}})}
+ charts[i]=new Chart($('#c'+i),{type:({hbar:'bar',stack:'bar',combo:'bar',area:'line'})[t]||t,data:{labels:p.labels,datasets:ds},options:{animation:false,indexAxis:t==='hbar'?'y':'x',responsive:true,maintainAspectRatio:false,scales:sc,plugins:{legend:{display:circ||sets.length>1,position:circ?'right':'top'}}}})}
 /* ---------- password-protected workbooks (decrypted by the server, nothing is stored) ---------- */
 function isEnc(u8){if(!(u8[0]===0xD0&&u8[1]===0xCF&&u8[2]===0x11&&u8[3]===0xE0))return false;try{return XLSX.CFB.read(u8,{type:'array'}).FileIndex.some(x=>x.name==='EncryptionInfo')}catch(e){return false}}
 async function serverDecrypt(buf,pw){const fd=new FormData();fd.append('file',new Blob([buf]),'locked.xlsx');fd.append('password',pw);
@@ -781,9 +781,8 @@ function entityScheduleSummary(list){
 }
 function animateKPIs(){if(typeof requestAnimationFrame!=='function'||(typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches))return;const els=[...document.querySelectorAll('#dash .kpi .v[data-v]')].filter(e=>e.dataset.v!==''&&isFinite(+e.dataset.v)&&+e.dataset.v!==0);if(!els.length)return;const t0=performance.now(),dur=520;const step=now=>{const p=Math.min(1,(now-t0)/dur),ease=1-Math.pow(1-p,4);els.forEach(e=>{const v=+e.dataset.v;e.textContent=fmt(p<1?v*ease:v,e.dataset.t)});if(p<1)requestAnimationFrame(step)};requestAnimationFrame(step)}
 function det(title,body){return body?'<details class="card"><summary>'+title+'</summary>'+body+'</details>':''}
-if(window.Chart){Chart.defaults.font.family='Figtree,Segoe UI,system-ui,sans-serif';Chart.defaults.elements.bar.borderRadius=6;Chart.defaults.elements.line.borderWidth=2.5;Chart.defaults.animation=matchMedia('(prefers-reduced-motion: reduce)').matches?false:{duration:600,easing:'easeOutQuart'}};(async()=>{await loadCfg();try{enter(await api('/api/me'))}catch(e){}})();
+if(window.Chart){Chart.defaults.font.family='Figtree,Segoe UI,system-ui,sans-serif';Chart.defaults.elements.bar.borderRadius=6;Chart.defaults.elements.line.borderWidth=2.5;Chart.defaults.animation=false};(async()=>{await loadCfg();try{enter(await api('/api/me'))}catch(e){}})();
 </script><script>/*jx-motion*/(function(){
-try{if(window.Chart){Chart.defaults.animation={duration:1100,easing:'easeOutQuart'}}}catch(e){}
 var RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
 function fm(n,d){return n.toLocaleString('en-IN',{minimumFractionDigits:d,maximumFractionDigits:d})}
 function count(el){if(RM||el.dataset.jx)return;var t=el.textContent.trim(),m=t.match(/^(-?\u20b9?)([\d,]+(?:\.\d+)?)(.*)$/);if(!m)return;el.dataset.jx=1;
