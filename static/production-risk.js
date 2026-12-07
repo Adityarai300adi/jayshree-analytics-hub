@@ -517,6 +517,18 @@
   function renderCriticalParts(parts, sourceNames, workbookName) {
     const past = parts.filter(part => part.isPastCritical);
     const upcoming = parts.filter(part => part.isUpcomingCritical);
+    const adherenceFor = part => part.schedule > 0 && part.completion != null
+      ? part.completion / part.schedule * 100
+      : null;
+    const adherenceDescending = (left, right) => {
+      const leftValue = adherenceFor(left);
+      const rightValue = adherenceFor(right);
+      if (leftValue == null) return rightValue == null ? 0 : 1;
+      if (rightValue == null) return -1;
+      return rightValue - leftValue;
+    };
+    past.sort(adherenceDescending);
+    upcoming.sort(adherenceDescending);
     const criticalParts = past.concat(upcoming);
     const renderRows = (items, isPast) => items.map(part => {
       const basis = isPast
@@ -536,6 +548,7 @@
         '<td>' + escapeHtml(part.partNo) + '<div class="sm">' + escapeHtml(part.partName || '') + '</div></td>' +
         '<td>' + formatQty(part.schedule) + ' ' + escapeHtml(part.unit) + '</td>' +
         '<td>' + formatQty(part.completion) + ' ' + escapeHtml(part.unit) + '</td>' +
+        '<td>' + (adherenceFor(part) == null ? '—' : formatQty(adherenceFor(part)) + '%') + '</td>' +
         '<td>' + formatQty(part.remaining) + ' ' + escapeHtml(part.unit) + '</td>' +
         '<td>' + escapeHtml(greenHollowText(part)) + '</td>' +
         '<td>' + formatQty(part.daysCover) + '</td>' +
@@ -545,7 +558,7 @@
     const renderTable = (title, items, isPast, emptyMessage) =>
       '<div class="card critical-parts-list"><h3>' + title + ' (' + items.length + ')</h3>' +
       (items.length
-        ? '<div class="tw"><table><thead><tr><th>Customer</th><th>Part No. / Name</th><th>Total Schedule</th><th>Total Completion</th><th>Remaining</th><th>Green Hollow Stock</th><th>Days of cover</th><th>Critical reason / workbook evidence</th><th>Planning action</th></tr></thead><tbody>' +
+        ? '<div class="tw"><table><thead><tr><th>Customer</th><th>Part No. / Name</th><th>Total Schedule</th><th>Total Completion</th><th>Adherence %</th><th>Remaining</th><th>Green Hollow Stock</th><th>Days of cover</th><th>Critical reason / workbook evidence</th><th>Planning action</th></tr></thead><tbody>' +
           renderRows(items, isPast) + '</tbody></table></div>'
         : '<div class="sm">' + emptyMessage + '</div>') + '</div>';
 
