@@ -208,8 +208,11 @@ For email codes, the server sends through Brevo and stores a keyed hash for up t
    records (explicit overdue/past-due signals, past due dates with remaining work, or completed
    parts still carrying a workbook critical/shortage signal) separately from upcoming-critical
    parts (open work meeting the deterministic critical rules). At-risk and review-only parts are
-   excluded. The page uses only the currently uploaded workbook; previous uploads are not retained.
-   Green Hollow stock is shown without being added to FG/WIP. No AI-generated analysis is used;
+   excluded. Within each list, lower completion adherence appears first. Adherence is completion
+   divided by schedule; schedule-vs-dispatch adherence is explicit dispatched quantity divided by
+   schedule and is blank when the workbook has no dispatched-quantity field. The page uses only the
+   currently uploaded workbook; previous uploads are not retained. Green Hollow stock is shown
+   without being added to FG/WIP. No AI-generated analysis is used;
    the 3/7-day cover thresholds are not a dated forecast. To remove the feature, remove its script
    include, Critical Parts navigation/section, and render hooks from `static/index.html`, plus
    `static/production-risk.js`.

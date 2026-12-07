@@ -16,6 +16,7 @@
   const PART_COLUMN = new RegExp(PART_NO.source + '|^sr\\.?\\s*no\\.?\\s*2$', 'i');
   const SCHEDULE_COLUMN = /total\s*schedule|customer\s*schedule|schedule(?:d)?\s*(?:qty|quantity)|(?:planned|target)\s*(?:qty|quantity)/i;
   const COMPLETION_COLUMN = /(?:total\s*)?completion\s*(?:qty|quantity)|completed\s*(?:qty|quantity)|actual\s*(?:production|output|qty|quantity)|(?:total\s*)?production\s*(?:qty|quantity|output)|produced\s*(?:qty|quantity)/i;
+  const DISPATCH_QTY_COLUMN = /^(?:(?:total|actual)\s+)?(?:dispatch(?:ed)?|despatch(?:ed)?)(?:\s+(?:qty|quantity|units?|pcs|nos))?(?:\s*[\[(].*[\])])?$|^(?:qty|quantity|units?|pcs|nos)\s+(?:dispatch(?:ed)?|despatch(?:ed)?)(?:\s*[\[(].*[\])])?$/i;
   const GREEN_HOLLOW_COLUMN = /green\s*hollow.*(?:stock|stack)|total\s*green\s*hollow/i;
   const RISK_COLUMN = /shortage|reason|status|remarks?|critical|risk|availability|material|hold|delay|due|delivery|dispatch|quality|rejection|block/i;
   const RISK_QUANTITY_COLUMN = /shortage|shortfall|backlog|pending|hold|rejected|rejection|days to cover|days remaining|gap|variance/i;
@@ -469,7 +470,8 @@
   function searchablePartText(part, extra) {
     return [
       part.customer, part.partName, part.partNo, part.schedule, part.completion,
-      part.remaining, part.status, part.shortageReason, part.recommendation,
+      part.dispatchQty, part.adherence, part.dispatchAdherence, part.remaining,
+      part.status, part.shortageReason, part.recommendation,
       part.bopCheck, part.summaryWip, greenHollowText(part), sourceEvidenceText(part), extra
     ].join(' ').toLowerCase();
   }
@@ -520,15 +522,18 @@
     const adherenceFor = part => part.schedule > 0 && part.completion != null
       ? part.completion / part.schedule * 100
       : null;
-    const adherenceDescending = (left, right) => {
+    const adherenceAscending = (left, right) => {
       const leftValue = adherenceFor(left);
       const rightValue = adherenceFor(right);
       if (leftValue == null) return rightValue == null ? 0 : 1;
       if (rightValue == null) return -1;
-      return rightValue - leftValue;
+      if (leftValue !== rightValue) return leftValue - rightValue;
+      if (left.dispatchAdherence == null) return right.dispatchAdherence == null ? 0 : 1;
+      if (right.dispatchAdherence == null) return -1;
+      return left.dispatchAdherence - right.dispatchAdherence;
     };
-    past.sort(adherenceDescending);
-    upcoming.sort(adherenceDescending);
+    past.sort(adherenceAscending);
+    upcoming.sort(adherenceAscending);
     const criticalParts = past.concat(upcoming);
     const renderRows = (items, isPast) => items.map(part => {
       const basis = isPast
@@ -549,6 +554,7 @@
         '<td>' + formatQty(part.schedule) + ' ' + escapeHtml(part.unit) + '</td>' +
         '<td>' + formatQty(part.completion) + ' ' + escapeHtml(part.unit) + '</td>' +
         '<td>' + (adherenceFor(part) == null ? '—' : formatQty(adherenceFor(part)) + '%') + '</td>' +
+        '<td>' + (part.dispatchAdherence == null ? '—' : formatQty(part.dispatchAdherence) + '%') + '</td>' +
         '<td>' + formatQty(part.remaining) + ' ' + escapeHtml(part.unit) + '</td>' +
         '<td>' + escapeHtml(greenHollowText(part)) + '</td>' +
         '<td>' + formatQty(part.daysCover) + '</td>' +
@@ -558,7 +564,7 @@
     const renderTable = (title, items, isPast, emptyMessage) =>
       '<div class="card critical-parts-list"><h3>' + title + ' (' + items.length + ')</h3>' +
       (items.length
-        ? '<div class="tw"><table><thead><tr><th>Customer</th><th>Part No. / Name</th><th>Total Schedule</th><th>Total Completion</th><th>Adherence %</th><th>Remaining</th><th>Green Hollow Stock</th><th>Days of cover</th><th>Critical reason / workbook evidence</th><th>Planning action</th></tr></thead><tbody>' +
+        ? '<div class="tw"><table><thead><tr><th>Customer</th><th>Part No. / Name</th><th>Total Schedule</th><th>Total Completion</th><th>Adherence %</th><th>Schedule vs Dispatch Adherence</th><th>Remaining</th><th>Green Hollow Stock</th><th>Days of cover</th><th>Critical reason / workbook evidence</th><th>Planning action</th></tr></thead><tbody>' +
           renderRows(items, isPast) + '</tbody></table></div>'
         : '<div class="sm">' + emptyMessage + '</div>') + '</div>';
 
@@ -576,7 +582,7 @@
       renderTable('Past critical', past, true, 'No past-critical records were identified in this workbook.') +
       renderTable('Upcoming critical', upcoming, false, 'No parts currently meet the upcoming-critical rules.') +
       '<details class="card"><summary>How past and upcoming critical parts are identified</summary>' +
-      '<p class="sm">Past critical uses explicit past-due/overdue signals, due/delivery/required/commit dates earlier than today when work remains, and completed parts that still carry a workbook critical or shortage signal. Upcoming critical includes only open parts classified Critical by the existing rules: an unresolved workbook shortage with work remaining, or 3 or fewer workbook days of cover; a Green Hollow shortfall is Critical when stock is zero or cover is 3 days or less. At-risk and review-only parts are intentionally excluded. The 3/7-day thresholds do not create a dated forecast, and capacity, lead time, and material allocation are never invented.</p></details>' +
+      '<p class="sm">Adherence = Total Completion ÷ Total Schedule × 100. Schedule vs Dispatch Adherence = actual dispatched quantity ÷ Total Schedule × 100; it is shown only when an explicit dispatched-quantity field is available in the workbook. FG, WIP, and dispatch balance are not substituted for dispatched quantity. Past critical uses explicit past-due/overdue signals, due/delivery/required/commit dates earlier than today when work remains, and completed parts that still carry a workbook critical or shortage signal. Upcoming critical includes only open parts classified Critical by the existing rules: an unresolved workbook shortage with work remaining, or 3 or fewer workbook days of cover; a Green Hollow shortfall is Critical when stock is zero or cover is 3 days or less. At-risk and review-only parts are intentionally excluded. The 3/7-day thresholds do not create a dated forecast, and capacity, lead time, and material allocation are never invented.</p></details>' +
       '</div>';
   }
 
@@ -595,6 +601,7 @@
         !/wt|kg|value/i.test(String(item.header || '')));
     const daysCol = column(summary, /days to cover/i);
     const reasonCol = column(summary, /reason of shortage|reson of shortage/i);
+    const summaryDispatchQtyCol = column(summary, DISPATCH_QTY_COLUMN);
     const customerCol = column(summary, /^(customer name|customers|customer)$/i);
     const partCol = column(summary, PART_COLUMN);
     const partNameCol = column(summary, /^part name$/i);
@@ -604,7 +611,7 @@
     const outerMaterialCol = column(summary, /^outer compound$/i);
     const yarnMaterialCol = column(summary, /^yarn name$/i);
 
-    const dispatchSheet = findRelatedSheet(sheets, /dispatch/i, [PART_COLUMN], [/balance|av fg|available.*fg|dispatch/i]);
+    const dispatchSheet = findRelatedSheet(sheets, /dispatch|despatch/i, [PART_COLUMN], [/balance|av fg|available.*fg|dispatch|despatch/i]);
     const productionSheet = findRelatedSheet(sheets, /working production|production|manufactur/i, [PART_COLUMN], [/need to production|production plan|actual production|production wip/i]);
     const packingSheet = findRelatedSheet(sheets, /packing/i, [PART_COLUMN], [/packing|packed/i]);
     const clSheet = findRelatedSheet(sheets, /cl\.?\s*wip/i, [PART_COLUMN], [/green tube|cured tube|secondary|inspection/i]);
@@ -614,6 +621,7 @@
     const dispatchIndex = buildSupportIndex(
       dispatchSheet,
       sheet => [
+        numericField(sheet, 'dispatchQty', DISPATCH_QTY_COLUMN),
         numericField(sheet, 'balance', /^balance$/i),
         numericField(sheet, 'availableFg', /^av fg$|available.*fg/i),
         numericField(sheet, 'availableWip', /^av wip$|available.*wip/i)
@@ -672,6 +680,9 @@
       const schedule = number(row[scheduleCol]);
       const completion = number(row[completionCol]);
       const dispatch = lookup(dispatchIndex, customer, partNo);
+      const dispatchQty = dispatch && dispatch.dispatchQty != null
+        ? dispatch.dispatchQty
+        : summaryDispatchQtyCol >= 0 ? number(row[summaryDispatchQtyCol]) : null;
       const production = lookup(productionIndex, customer, partNo);
       const packing = lookup(packingIndex, customer, partNo);
       const dispatchBalance = dispatch && dispatch.balance != null ? dispatch.balance : null;
@@ -707,6 +718,9 @@
         partNo: partNo,
         schedule: schedule,
         completion: completion,
+        dispatchQty: dispatchQty,
+        adherence: schedule > 0 && completion != null ? completion / schedule * 100 : null,
+        dispatchAdherence: schedule > 0 && dispatchQty != null ? dispatchQty / schedule * 100 : null,
         remaining: remaining,
         greenHollowStock: greenHollowStock,
         greenHollowUnit: sourceFacts.greenHollowUnit,
