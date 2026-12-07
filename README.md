@@ -203,14 +203,15 @@ For email codes, the server sends through Brevo and stores a keyed hash for up t
    KPIs come from the workbook: plan-vs-actual ratios, rejection rate, totals named by their real headers with units
    (Rs Cr/L, pcs, kg, hrs, %), and one KPI per row on summary/MIS sheets.
 6. Charts are chosen from the date, category and numeric columns found; each chart has a type switcher.
-7. The optional Production Risk & Planning panel matches rows by customer and part number, scans
-   matching production-sheet fields for workbook status/shortage/date signals, and lists critical,
-   at-risk, and conflicting/incomplete records separately from the generic KPIs and charts. Green
-   Hollow stock is shown and totaled only from unambiguous per-part values; it is not added to FG/WIP.
-   The status rules are deterministic (no AI-generated analysis), with conservative 3/7-day cover
-   thresholds rather than a dated forecast. BOP physical stock and gap are displayed for review, not
-   treated as available stock when the workbook lacks a closing/available balance. To remove this
-   feature, remove its script include and guarded render call from `static/index.html`, plus
+7. When a workbook has recognizable production part, schedule, and completion fields, a separate
+   **Critical Parts** page matches records by customer and part number. It lists past-critical
+   records (explicit overdue/past-due signals, past due dates with remaining work, or completed
+   parts still carrying a workbook critical/shortage signal) separately from upcoming-critical
+   parts (open work meeting the deterministic critical rules). At-risk and review-only parts are
+   excluded. The page uses only the currently uploaded workbook; previous uploads are not retained.
+   Green Hollow stock is shown without being added to FG/WIP. No AI-generated analysis is used;
+   the 3/7-day cover thresholds are not a dated forecast. To remove the feature, remove its script
+   include, Critical Parts navigation/section, and render hooks from `static/index.html`, plus
    `static/production-risk.js`.
 
 ## Security notes

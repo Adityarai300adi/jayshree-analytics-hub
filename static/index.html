@@ -164,7 +164,7 @@ details.card>summary{cursor:pointer;font-weight:700;list-style:none}details.card
 
 <div id="app" hidden>
 <header><div class="brand"><svg width="30" height="30" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#fff" fill-opacity=".16"/><rect x="9" y="21" width="5" height="10" rx="1.5" fill="#fff"/><rect x="17.5" y="14" width="5" height="17" rx="1.5" fill="#f2a20c"/><rect x="26" y="8" width="5" height="23" rx="1.5" fill="#fff"/></svg><b>Jayshree Analytics Hub</b></div>
-<nav><button data-v="up" class="on">Upload &amp; analyze</button><button data-v="dash">Dashboard</button><button data-v="prof">My profile</button><button data-v="adm" id="admb">Admin</button></nav>
+<nav><button data-v="up" class="on">Upload &amp; analyze</button><button data-v="dash">Dashboard</button><button data-v="crit" id="critical-nav" hidden>Critical Parts</button><button data-v="prof">My profile</button><button data-v="adm" id="admb">Admin</button></nav>
 <span class="mu" id="who" style="color:var(--hdt)"></span><button class="btn ghost" id="thm" title="Switch light / dark theme">Theme</button><button class="btn ghost" id="out">Log out</button></header>
 <main>
 <section id="up">
@@ -180,6 +180,7 @@ details.card>summary{cursor:pointer;font-weight:700;list-style:none}details.card
 <div class="grid g2" id="cg"></div>
 <div class="card"><h3>Cleaned data preview</h3><div class="tw" id="pv"></div></div>
 </section>
+<section id="crit" hidden><div id="critical-content"></div></section>
 <section id="prof" hidden>
 <div class="card"><h2>My profile</h2><div class="mu" id="pf-user"></div></div>
 <div class="card"><h3>Email and mobile number</h3><div class="mu">Verified with Google and an SMS OTP. They are used to sign in and to recover your password.</div>
@@ -316,7 +317,7 @@ $('#kb').onclick=async()=>{note('#ke','');if($('#kp').value!==$('#kp2').value)re
  try{await jpost('/api/forgot',{username:$('#ku').value.trim(),key:$('#kk').value,new:$('#kp').value});note('#ke','Password saved. Taking you to sign in\u2026',1);setTimeout(()=>{view('lf');note('#le','Password changed. Please sign in.',1)},1400)}catch(e){note('#ke',e.message)}busy($('#kb'),0)};
 
 /* ---------- navigation ---------- */
-function show(v){['up','dash','adm','prof'].forEach(x=>$('#'+x).hidden=x!==v);document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));if(v==='adm')renderAdmin();if(v==='prof')renderProfile();if(v==='dash'&&cur)renderDash()}
+function show(v){['up','dash','crit','adm','prof'].forEach(x=>$('#'+x).hidden=x!==v);document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));if(v==='adm')renderAdmin();if(v==='prof')renderProfile();if(v==='dash'&&cur)renderDash();if(v==='crit'&&sheets.length)renderCriticalPage()}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.v));
 
 /* ---------- my profile ---------- */
@@ -418,7 +419,9 @@ const _ps=parseSheet;parseSheet=function(n,ws){
   for(const r of top){if(r.some(v=>typeof v==='string'&&v.trim()===s.head[0]))break;const f=r.filter(v=>v!==null&&v!=='');if(f.length&&f.length<=2&&typeof f[0]==='string'&&f[0].length>6&&!s.head.includes(f[0])){s.title=f[0];break}}}catch(e){}
  const nc=s.cols.map((c,i)=>c.t==='num'?i:-1).filter(i=>i>=0);s.ph=nc.length>=2?s.rows.filter(r=>nc.every(i=>!r[i])).length:0;
  return s};
-const _ru=renderUp;renderUp=function(f){tab='ov';fname=f;shown=100;_ru(f);$('#ur').querySelectorAll('[data-o]').forEach(b=>b.onclick=()=>{tab=+b.dataset.o;cur=sheets[tab];shown=100;show('dash')})};
+function refreshCriticalNav(){const button=$('#critical-nav');if(button)button.hidden=!(window.JayshreeProductionRisk&&window.JayshreeProductionRisk.hasParts(sheets))}
+function renderCriticalPage(){if(!window.JayshreeProductionRisk||!window.JayshreeProductionRisk.hasParts(sheets))return;$('#critical-content').innerHTML=window.JayshreeProductionRisk.renderCritical(sheets,fname)}
+const _ru=renderUp;renderUp=function(f){tab='ov';fname=f;shown=100;refreshCriticalNav();_ru(f);$('#ur').querySelectorAll('[data-o]').forEach(b=>b.onclick=()=>{tab=+b.dataset.o;cur=sheets[tab];shown=100;show('dash')})};
 const dateKey=d=>{const x=new Date(+d+3e5);return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0')};function aggM(s,kc,mcs,top){const ki=s.cols.indexOf(kc),mi=mcs.map(c=>s.cols.indexOf(c)),m=new Map(),isD=kc.t==='date';
  s.rows.forEach(r=>{let k=r[ki];if(k===null)return;if(isD){if(isNaN(+k))return;k=dateKey(k)}else k=String(k);
   let a=m.get(k);if(!a){a=mi.length?mi.map(()=>0):[0];m.set(k,a)}if(mi.length)mi.forEach((x,j)=>a[j]+=r[x]||0);else a[0]++});
@@ -476,7 +479,7 @@ function renderDash(keepAnim){
  let h=`<div class="hero"><div><div class="eyebrow">Analytics dashboard</div><h2>${esc(fname)}</h2><div class="heroM">${curMeta.at?'Analyzed '+esc(curMeta.at)+(curMeta.by?' by '+esc(curMeta.by):''):''}${thr?'<br>'+esc(thr):''}</div></div><div class="heroR"><span class="chip">${sheets.length} sheets analyzed</span></div></div>`;
  h+='<div class="tbs"><button class="tb'+(ov?' on':'')+'" data-t="ov">Overview</button>'+sheets.map((x,i)=>`<button class="tb${tab===i?' on':''}" data-t="${i}">${esc(x.name.trim())}${x.master?' \u2605':''}</button>`).join('')+'</div>';
  if(s)h+=`<div class="card"><b>${esc(s.name)}</b> \u00b7 ${(DOM[s.dom]||{label:'General business'}).label} (${s.conf}% match)${s.master?' \u00b7 master sheet':''}${s.prot?' \u00b7 protected':''}<div class="mu">${s.title?'Title row: '+esc(s.title)+' \u00b7 ':''}${s.cols.length} columns \u00b7 ${s.rows.length.toLocaleString('en-IN')} rows \u00b7 ${s.totals} footer/total rows set aside \u00b7 ${s.err} error cells</div></div>`;
- if(ov){h+=secs.map(sec=>`<div class="sec"><h3>${esc(sec.title)}</h3><div class="grid g4">${sec.items.map(kpiCard).join('')}</div></div>`).join('')||'<div class="card mu">No numeric figures were found in this workbook.</div>';h+=entityScheduleSummary(sheets);if(window.JayshreeProductionRisk)h+=window.JayshreeProductionRisk.render(sheets)}
+ if(ov){h+=secs.map(sec=>`<div class="sec"><h3>${esc(sec.title)}</h3><div class="grid g4">${sec.items.map(kpiCard).join('')}</div></div>`).join('')||'<div class="card mu">No numeric figures were found in this workbook.</div>';h+=entityScheduleSummary(sheets)}
  else h+='<div class="grid g4">'+(k.length?k.map(kpiCard).join(''):'<div class="card mu">No numeric columns found for KPIs.</div>')+'</div>';
  h+='<div class="grid g2">'+sp.map((p,i)=>`<div class="card"><div class="row"><h3>${esc(p.title)}</h3><select data-c="${i}">${TY.concat(p.sets.length===2?[['combo','Bar + line']]:[]).map(t=>`<option value="${t[0]}"${t[0]===p.type?' selected':''}>${t[1]}</option>`).join('')}</select></div>${ov?`<div class="mu">${esc(p.sheet.trim())}</div>`:''}<div class="ch"><canvas id="c${i}"></canvas></div></div>`).join('')+'</div>';
  h+=det('Data quality notes ('+nt.length+')','<ul class="nt">'+nt.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>')+headCard(ov?sheets:[s]);
@@ -506,7 +509,7 @@ async function serverDecrypt(buf,pw){const fd=new FormData();fd.append('file',ne
  return new Uint8Array(await r.arrayBuffer())}
 function askPw(msg){return new Promise(res=>{$('#ur').innerHTML=`<div class="card"><h2>Password required</h2><div class="mu">${esc(msg)}</div><div class="row" style="justify-content:flex-start;margin-top:10px"><input id="pw" type="password" placeholder="Workbook password" style="max-width:320px"><button class="btn" id="pk">Unlock</button><button class="btn" id="pc" style="background:var(--mu)">Cancel</button></div></div>`;$('#pw').focus();$('#pk').onclick=()=>res($('#pw').value);$('#pw').onkeydown=e=>{if(e.key==='Enter')res($('#pw').value)};$('#pc').onclick=()=>res(null)})}
 async function analyze(buf,name){
- charts.forEach(c=>c.destroy());charts=[];specs=[];sheets=[];cur=null;tab='ov';shown=100;chartTypes.clear();$('#dash').innerHTML='';$('#ur').innerHTML='';
+ charts.forEach(c=>c.destroy());charts=[];specs=[];sheets=[];cur=null;tab='ov';shown=100;chartTypes.clear();$('#dash').innerHTML='';$('#ur').innerHTML='';$('#critical-content').innerHTML='';$('#critical-nav').hidden=true;
  dz.classList.add('busy');st('Analyzing '+name+'\u2026');await new Promise(r=>setTimeout(r,40));
  try{
   if(isEnc(buf)){let msg='This workbook is password-protected. Enter the password to open it. The password is sent only to your own server to open the file. It is not saved.';

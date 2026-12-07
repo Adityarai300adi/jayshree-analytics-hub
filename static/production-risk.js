@@ -22,6 +22,39 @@
   const SEVERE_SIGNAL = /\bcritical\b|\bshort(?:age|fall)?\b|\bunavailable\b|\bnot available\b|\bno stock\b|\bblocked\b|\boverdue\b|\bdelayed\b|\bon hold\b|\bhold\b/i;
   const REVIEW_SIGNAL = /\brisk\b|\bwatch\b|\breview\b|\bcheck\b|\bdelay\b|\blate\b|\bpending\b|\bnot in plan\b|\bunplanned\b/i;
 
+  function parseDate(value) {
+    if (value instanceof Date && Number.isFinite(+value)) {
+      return new Date(value.getFullYear(), value.getMonth(), value.getDate());
+    }
+    if (typeof value !== 'string') return null;
+    const text = value.trim();
+    let match = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (match) {
+      const date = new Date(+match[1], +match[2] - 1, +match[3]);
+      return date.getFullYear() === +match[1] && date.getMonth() === +match[2] - 1 &&
+        date.getDate() === +match[3] ? date : null;
+    }
+    match = text.match(/^(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})$/);
+    if (match) {
+      const date = new Date(+match[3], +match[2] - 1, +match[1]);
+      return date.getFullYear() === +match[3] && date.getMonth() === +match[2] - 1 &&
+        date.getDate() === +match[1] ? date : null;
+    }
+    const parsed = new Date(text);
+    if (!isNaN(+parsed)) return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+    return null;
+  }
+
+  function historicalCriticalSignal(value, header) {
+    const text = String(value || '').trim();
+    const riskContext = /critical|shortage|shortfall|blocked|unavailable/i.test(text + ' ' + header);
+    if (/\b(?:not|no|without)\s+(?:past[\s-]?due|overdue)\b/i.test(text)) return false;
+    return /\b(?:past|previous|historical|earlier|was)\b.{0,24}\bcritical\b/i.test(text) ||
+      /\bcritical\b.{0,24}\b(?:previously|in the past|earlier)\b/i.test(text) ||
+      /\bpast[\s-]?due\b|\boverdue\b/i.test(text) ||
+      (riskContext && /\b(?:resolved|cleared|closed|completed)\b/i.test(text));
+  }
+
   function number(value) {
     if (typeof value === 'number' && Number.isFinite(value)) return value;
     if (typeof value !== 'string') return null;
@@ -145,7 +178,7 @@
   function signalSeverity(value, header) {
     const text = String(value || '').trim();
     if (!text || number(text) != null) return '';
-    if (/\b(?:no|not|without)\s+(?:critical|shortage|shortfall|delay|hold|risk)\b/i.test(text) ||
+    if (/\b(?:no|not|without)\s+(?:critical|shortage|shortfall|delay(?:ed)?|overdue|hold|risk)\b/i.test(text) ||
       /\b(?:shortage|shortfall|delay|hold)\b.{0,24}\b(?:resolved|cleared|closed|complete)\b/i.test(text)) return '';
     if (/\bn\/a\b|\bnot applicable\b/i.test(text) &&
       /shortage|reason|material|avail/i.test(header)) return 'critical';
@@ -193,11 +226,12 @@
         if (!key) return;
         let facts = index.get(key);
         if (!facts) {
-          facts = { greenEntries: [], signals: [], metrics: [], dates: [], seenGreen: new Set(), seenSignals: new Set(), seenMetrics: new Set(), seenDates: new Set() };
+          facts = { greenEntries: [], signals: [], pastSignals: [], metrics: [], dates: [], seenGreen: new Set(), seenSignals: new Set(), seenPastSignals: new Set(), seenMetrics: new Set(), seenDates: new Set() };
           index.set(key, facts);
         }
         dateColumns.forEach(item => {
           const raw = row[item.index];
+          const date = parseDate(raw);
           const value = raw instanceof Date && !isNaN(+raw)
             ? raw.toLocaleDateString('en-IN')
             : typeof raw === 'string' ? raw.trim() : '';
@@ -205,7 +239,7 @@
           const identity = sheet.name + '|' + item.header + '|' + value;
           if (facts.seenDates.has(identity)) return;
           facts.seenDates.add(identity);
-          facts.dates.push({ sheet: sheet.name, header: item.header, value: value });
+          facts.dates.push({ sheet: sheet.name, header: item.header, value: value, date: date });
         });
         greenColumns.forEach(item => {
           const value = number(row[item.index]);
@@ -219,6 +253,13 @@
         });
         signalColumns.forEach(item => {
           const value = String(row[item.index] == null ? '' : row[item.index]).trim();
+          if (historicalCriticalSignal(value, item.header)) {
+            const identity = sheet.name + '|' + item.header + '|' + value;
+            if (!facts.seenPastSignals.has(identity)) {
+              facts.seenPastSignals.add(identity);
+              facts.pastSignals.push({ sheet: sheet.name, header: item.header, value: value });
+            }
+          }
           const severity = signalSeverity(value, item.header);
           if (!severity) return;
           const identity = sheet.name + '|' + item.header + '|' + value;
@@ -250,6 +291,7 @@
       facts.greenHollowConflict = distinctValues.size > 1;
       delete facts.seenGreen;
       delete facts.seenSignals;
+      delete facts.seenPastSignals;
       delete facts.seenMetrics;
       delete facts.seenDates;
     });
@@ -264,6 +306,7 @@
       greenHollowConflict: false,
       greenEntries: [],
       signals: [],
+      pastSignals: [],
       metrics: [],
       dates: []
     };
@@ -471,7 +514,60 @@
       rows + '</tbody></table></div></div>';
   }
 
-  function render(sheets) {
+  function renderCriticalParts(parts, sourceNames, workbookName) {
+    const past = parts.filter(part => part.isPastCritical);
+    const upcoming = parts.filter(part => part.isUpcomingCritical);
+    const criticalParts = past.concat(upcoming);
+    const renderRows = (items, isPast) => items.map(part => {
+      const basis = isPast
+        ? part.pastCriticalReasons.join('; ')
+        : [
+          part.shortageReason,
+          part.sourceSignals.filter(signal => signal.severity === 'critical')
+            .map(signal => signal.sheet + ' / ' + signal.header + ': ' + signal.value).join('; '),
+          part.sourceMetrics.filter(metric => metric.severity === 'critical')
+            .map(metric => metric.sheet + ' / ' + metric.header + ': ' + formatQty(metric.value)).join('; '),
+          part.daysCover != null && part.daysCover <= 3 ? 'Workbook days of cover: ' + formatQty(part.daysCover) : ''
+        ].filter(Boolean).join('; ') || 'Workbook critical rule: open work with an urgent shortage/cover signal';
+      const evidence = sourceEvidenceText(part);
+      return '<tr data-critical-part data-search="' +
+        escapeHtml(searchablePartText(part, basis + ' ' + evidence)) + '">' +
+        '<td>' + escapeHtml(part.customer || '—') + '</td>' +
+        '<td>' + escapeHtml(part.partNo) + '<div class="sm">' + escapeHtml(part.partName || '') + '</div></td>' +
+        '<td>' + formatQty(part.schedule) + ' ' + escapeHtml(part.unit) + '</td>' +
+        '<td>' + formatQty(part.completion) + ' ' + escapeHtml(part.unit) + '</td>' +
+        '<td>' + formatQty(part.remaining) + ' ' + escapeHtml(part.unit) + '</td>' +
+        '<td>' + escapeHtml(greenHollowText(part)) + '</td>' +
+        '<td>' + formatQty(part.daysCover) + '</td>' +
+        '<td>' + escapeHtml(basis) + '<div class="sm">' + escapeHtml(evidence) + '</div></td>' +
+        '<td>' + escapeHtml(part.recommendation) + '</td></tr>';
+    }).join('');
+    const renderTable = (title, items, isPast, emptyMessage) =>
+      '<div class="card critical-parts-list"><h3>' + title + ' (' + items.length + ')</h3>' +
+      (items.length
+        ? '<div class="tw"><table><thead><tr><th>Customer</th><th>Part No. / Name</th><th>Total Schedule</th><th>Total Completion</th><th>Remaining</th><th>Green Hollow Stock</th><th>Days of cover</th><th>Critical reason / workbook evidence</th><th>Planning action</th></tr></thead><tbody>' +
+          renderRows(items, isPast) + '</tbody></table></div>'
+        : '<div class="sm">' + emptyMessage + '</div>') + '</div>';
+
+    return '<div class="critical-parts">' +
+      '<div class="hero"><div><div class="eyebrow">Workbook criticality</div><h2>Critical Parts</h2>' +
+      '<div class="heroM">' + escapeHtml(workbookName || 'Current workbook') +
+      '<br>Sources: ' + escapeHtml(sourceNames || 'No matching production source sheets') + '</div></div>' +
+      '<div class="heroR"><span class="chip">' + criticalParts.length + ' critical parts</span></div></div>' +
+      '<div class="sm">This separate view shows only past-critical records and parts meeting the existing upcoming-critical rules. Analysis uses the currently uploaded workbook only; older uploads are not retained and no AI-generated analysis is used.</div>' +
+      '<div class="grid g4" style="margin:12px 0">' +
+      '<div class="card kpi"><div class="n">Past critical</div><div class="v">' + past.length + '</div><div class="n">Past-due, overdue, or workbook-marked resolved/completed critical records</div></div>' +
+      '<div class="card kpi"><div class="n">Upcoming critical</div><div class="v">' + upcoming.length + '</div><div class="n">Open work meeting the deterministic critical rules</div></div></div>' +
+      '<div class="row"><input type="search" data-critical-parts-search placeholder="Search customer, part number, reason, or evidence..." aria-label="Search critical parts" style="max-width:460px;width:100%">' +
+      '<span class="sm" data-critical-parts-count>' + criticalParts.length + ' critical parts</span></div>' +
+      renderTable('Past critical', past, true, 'No past-critical records were identified in this workbook.') +
+      renderTable('Upcoming critical', upcoming, false, 'No parts currently meet the upcoming-critical rules.') +
+      '<details class="card"><summary>How past and upcoming critical parts are identified</summary>' +
+      '<p class="sm">Past critical uses explicit past-due/overdue signals, due/delivery/required/commit dates earlier than today when work remains, and completed parts that still carry a workbook critical or shortage signal. Upcoming critical includes only open parts classified Critical by the existing rules: an unresolved workbook shortage with work remaining, or 3 or fewer workbook days of cover; a Green Hollow shortfall is Critical when stock is zero or cover is 3 days or less. At-risk and review-only parts are intentionally excluded. The 3/7-day thresholds do not create a dated forecast, and capacity, lead time, and material allocation are never invented.</p></details>' +
+      '</div>';
+  }
+
+  function render(sheets, criticalOnly, workbookName) {
     if (!Array.isArray(sheets) || !sheets.length) return '';
     const summary = findSummary(sheets);
     if (!summary) return '';
@@ -640,6 +736,25 @@
       part.bopCheck = bopMatches(part, bopRows);
       part.status = statusFor(part);
       part.recommendation = recommendationFor(part);
+      const pastReasons = sourceFacts.pastSignals.map(signal =>
+        signal.sheet + ' / ' + signal.header + ': ' + signal.value
+      );
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const hasOutstandingWork = (part.remaining != null && part.remaining > 0) || part.dispatchGap > 0;
+      sourceFacts.dates.forEach(dateFact => {
+        const dueDateHeader = /due date|delivery date|required date|commit date/i.test(dateFact.header);
+        if (dueDateHeader && dateFact.date && dateFact.date < today && hasOutstandingWork) {
+          pastReasons.push(dateFact.sheet + ' / ' + dateFact.header + ': past due ' + dateFact.value);
+        }
+      });
+      if (part.remaining === 0 && part.schedule > 0 &&
+        (part.sourceCritical || part.materialIssue || sourceFacts.pastSignals.length)) {
+        pastReasons.push('Completed schedule with a workbook critical/shortage signal');
+      }
+      part.pastCriticalReasons = Array.from(new Set(pastReasons));
+      part.isPastCritical = part.pastCriticalReasons.length > 0;
+      part.isUpcomingCritical = !part.isPastCritical && part.status === 'Critical';
       parts.push(part);
     });
 
@@ -742,6 +857,8 @@
       ...evidenceSheetNames
     ].filter(Boolean).filter((name, index, list) => list.indexOf(name) === index).join(', ');
 
+    if (criticalOnly) return renderCriticalParts(parts, sourceNames, workbookName);
+
     return '<section class="production-risk" style="margin-top:24px">' +
       '<div class="sh"><div><h2>Production Risk &amp; Planning</h2>' +
       '<div class="sm">Separate, source-backed view based on: ' + escapeHtml(sourceNames) + '</div></div></div>' +
@@ -764,11 +881,29 @@
       '</section>';
   }
 
-  global.JayshreeProductionRisk = { render: render };
+  global.JayshreeProductionRisk = {
+    hasParts: sheets => !!findSummary(sheets || []),
+    renderCritical: (sheets, workbookName) => render(sheets, true, workbookName)
+  };
 
   if (typeof document !== 'undefined') {
     document.addEventListener('input', event => {
       const input = event.target;
+      if (input && input.matches('[data-critical-parts-search]')) {
+        const page = input.closest('.critical-parts');
+        if (!page) return;
+        const query = normalize(input.value);
+        const rows = Array.from(page.querySelectorAll('[data-critical-part]'));
+        let visible = 0;
+        rows.forEach(row => {
+          const show = !query || normalize(row.getAttribute('data-search')).indexOf(query) >= 0;
+          row.hidden = !show;
+          if (show) visible += 1;
+        });
+        const count = page.querySelector('[data-critical-parts-count]');
+        if (count) count.textContent = visible + ' of ' + rows.length + ' critical parts';
+        return;
+      }
       if (!input || !input.matches('[data-production-risk-search]')) return;
       const section = input.closest('.production-risk');
       if (!section) return;
