@@ -470,7 +470,7 @@
   function searchablePartText(part, extra) {
     return [
       part.customer, part.partName, part.partNo, part.schedule, part.completion,
-      part.dispatchQty, part.adherence, part.dispatchAdherence, part.remaining,
+      part.dispatchQty, part.dispatchAdherence, part.remaining,
       part.status, part.shortageReason, part.recommendation,
       part.bopCheck, part.summaryWip, greenHollowText(part), sourceEvidenceText(part), extra
     ].join(' ').toLowerCase();
@@ -553,7 +553,6 @@
         '<td>' + escapeHtml(part.partNo) + '<div class="sm">' + escapeHtml(part.partName || '') + '</div></td>' +
         '<td>' + formatQty(part.schedule) + ' ' + escapeHtml(part.unit) + '</td>' +
         '<td>' + formatQty(part.completion) + ' ' + escapeHtml(part.unit) + '</td>' +
-        '<td>' + (adherenceFor(part) == null ? '—' : formatQty(adherenceFor(part)) + '%') + '</td>' +
         '<td>' + (part.dispatchAdherence == null ? '—' : formatQty(part.dispatchAdherence) + '%') + '</td>' +
         '<td>' + formatQty(part.remaining) + ' ' + escapeHtml(part.unit) + '</td>' +
         '<td>' + escapeHtml(greenHollowText(part)) + '</td>' +
@@ -564,7 +563,7 @@
     const renderTable = (title, items, isPast, emptyMessage) =>
       '<div class="card critical-parts-list"><h3>' + title + ' (' + items.length + ')</h3>' +
       (items.length
-        ? '<div class="tw"><table><thead><tr><th>Customer</th><th>Part No. / Name</th><th>Total Schedule</th><th>Total Completion</th><th>Adherence %</th><th>Schedule vs Dispatch Adherence</th><th>Remaining</th><th>Green Hollow Stock</th><th>Days of cover</th><th>Critical reason / workbook evidence</th><th>Planning action</th></tr></thead><tbody>' +
+        ? '<div class="tw"><table><thead><tr><th>Customer</th><th>Part No. / Name</th><th>Total Schedule</th><th>Total Completion</th><th>Schedule vs Dispatch Adherence</th><th>Remaining</th><th>Green Hollow Stock</th><th>Days of cover</th><th>Critical reason / workbook evidence</th><th>Planning action</th></tr></thead><tbody>' +
           renderRows(items, isPast) + '</tbody></table></div>'
         : '<div class="sm">' + emptyMessage + '</div>') + '</div>';
 
@@ -582,7 +581,7 @@
       renderTable('Past critical', past, true, 'No past-critical records were identified in this workbook.') +
       renderTable('Upcoming critical', upcoming, false, 'No parts currently meet the upcoming-critical rules.') +
       '<details class="card"><summary>How past and upcoming critical parts are identified</summary>' +
-      '<p class="sm">Adherence = Total Completion ÷ Total Schedule × 100. Schedule vs Dispatch Adherence = actual dispatched quantity ÷ Total Schedule × 100; it is shown only when an explicit dispatched-quantity field is available in the workbook. FG, WIP, and dispatch balance are not substituted for dispatched quantity. Past critical uses explicit past-due/overdue signals, due/delivery/required/commit dates earlier than today when work remains, and completed parts that still carry a workbook critical or shortage signal. Upcoming critical includes only open parts classified Critical by the existing rules: an unresolved workbook shortage with work remaining, or 3 or fewer workbook days of cover; a Green Hollow shortfall is Critical when stock is zero or cover is 3 days or less. At-risk and review-only parts are intentionally excluded. The 3/7-day thresholds do not create a dated forecast, and capacity, lead time, and material allocation are never invented.</p></details>' +
+      '<p class="sm">Parts are prioritized by production adherence (Total Completion ÷ Total Schedule × 100), lowest first; this metric is not displayed. Schedule vs Dispatch Adherence = actual dispatched quantity ÷ Total Schedule × 100; it is shown only when an explicit dispatched-quantity field is available in the workbook. FG, WIP, and dispatch balance are not substituted for dispatched quantity. Past critical uses explicit past-due/overdue signals, due/delivery/required/commit dates earlier than today when work remains, and completed parts that still carry a workbook critical or shortage signal. Upcoming critical includes only open parts classified Critical by the existing rules: an unresolved workbook shortage with work remaining, or 3 or fewer workbook days of cover; a Green Hollow shortfall is Critical when stock is zero or cover is 3 days or less. At-risk and review-only parts are intentionally excluded. The 3/7-day thresholds do not create a dated forecast, and capacity, lead time, and material allocation are never invented.</p></details>' +
       '</div>';
   }
 
@@ -719,7 +718,6 @@
         schedule: schedule,
         completion: completion,
         dispatchQty: dispatchQty,
-        adherence: schedule > 0 && completion != null ? completion / schedule * 100 : null,
         dispatchAdherence: schedule > 0 && dispatchQty != null ? dispatchQty / schedule * 100 : null,
         remaining: remaining,
         greenHollowStock: greenHollowStock,
