@@ -11,8 +11,9 @@ has recognizable part schedule and completion fields.
 An optional **Production Stages** view detects part-level process outputs, including
 Extrusion and Vulcanizer, matches the same part across stages, and compares quantities
 only when their units are compatible. It also shows schedule, completion, unit-safe
-adherence and remaining quantities, workbook days of cover and reason/evidence, with
-part-level search for easier planning.
+adherence and remaining quantities, workbook days of cover and reason/evidence, plus
+stage totals, the number of part numbers with output, and a unit-matched Extrusion /
+Vulcanizer balance. Part-level search supports planning.
 
 Runs on any computer, serves everyone on your WiFi/LAN, and needs **no internet** after install.
 

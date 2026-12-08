@@ -862,6 +862,7 @@
   function renderStages(sheets, workbookName) {
     const analysis = analyzeStages(sheets);
     if (!analysis.stages.length || !analysis.parts.length) return '';
+    const partNumberLabel = count => count === 1 ? 'part number' : 'part numbers';
     const extrusion = analysis.stages.find(stage => stage.key === 'extrusion');
     const vulcanizer = analysis.stages.find(stage => stage.key === 'vulcanizer');
     const comparablePairs = [];
@@ -886,29 +887,44 @@
       });
       return amountLabel(byUnit);
     };
-    const stageCards = analysis.stages.map(stage =>
-      '<div class="card kpi"><div class="n">' + escapeHtml(stage.label) + ' output</div><div class="v">' +
-      totalByStage(stage) + '</div><div class="n">' + escapeHtml(stage.sheet + ' · ' + stage.header) + '</div></div>'
-    ).join('');
-    let gapCard = '';
+    const stageCards = analysis.stages.map(stage => {
+      const partCount = analysis.parts.filter(part => {
+        const values = part.stages[stage.key];
+        return values && Array.from(values.values()).some(amount => amount.value > 0);
+      }).length;
+      const label = stage.key === 'extrusion' ? 'Extrusion produced' :
+        stage.key === 'vulcanizer' ? 'Vulcanizer cured' : stage.label + ' output';
+      return '<div class="card kpi"><div class="n">' + escapeHtml(label) + '</div><div class="v">' +
+        totalByStage(stage) + '</div><div class="n">' + partCount + ' ' +
+        partNumberLabel(partCount) + ' with recorded output</div><div class="n">' +
+        escapeHtml(stage.sheet + ' · ' + stage.header) + '</div></div>';
+    }).join('');
+    let gapCards = '';
     if (extrusion && vulcanizer) {
       if (comparablePairs.length) {
-        const gapByUnit = new Map();
-        comparablePairs.forEach(pair => {
-          const unitKey = normalize(pair.unit) || 'workbookunits';
-          const current = gapByUnit.get(unitKey);
-          if (current) current.value += Math.max(pair.ext - pair.vul, 0);
-          else gapByUnit.set(unitKey, {
-            value: Math.max(pair.ext - pair.vul, 0),
-            unit: pair.unit
+        const gapByDirection = difference => {
+          const byUnit = new Map();
+          comparablePairs.forEach(pair => {
+            const unitKey = normalize(pair.unit) || 'workbookunits';
+            const amount = Math.max(difference(pair), 0);
+            const current = byUnit.get(unitKey);
+            if (current) current.value += amount;
+            else byUnit.set(unitKey, { value: amount, unit: pair.unit });
           });
-        });
-        const behindCount = comparablePairs.filter(pair => pair.ext > pair.vul).length;
-        gapCard = '<div class="card kpi"><div class="n">Extrusion ahead of Vulcanizer</div><div class="v">' +
-          amountLabel(gapByUnit) +
-          '</div><div class="n">' + behindCount + ' parts have a positive stage gap; units match</div></div>';
+          return byUnit;
+        };
+        const extrusionAhead = comparablePairs.filter(pair => pair.ext > pair.vul).length;
+        const vulcanizerAhead = comparablePairs.filter(pair => pair.vul > pair.ext).length;
+        gapCards = '<div class="card kpi"><div class="n">Stage balance · matched units</div>' +
+          '<div class="sm">Extrusion ahead: <strong>' +
+          amountLabel(gapByDirection(pair => pair.ext - pair.vul)) + '</strong> · ' +
+          extrusionAhead + ' ' + partNumberLabel(extrusionAhead) +
+          '</div><div class="sm">Vulcanizer ahead: <strong>' +
+          amountLabel(gapByDirection(pair => pair.vul - pair.ext)) + '</strong> · ' +
+          vulcanizerAhead + ' ' + partNumberLabel(vulcanizerAhead) + '</div><div class="n">' +
+          comparablePairs.length + ' ' + partNumberLabel(comparablePairs.length) + ' compared</div></div>';
       } else {
-        gapCard = '<div class="card kpi"><div class="n">Extrusion / Vulcanizer gap</div><div class="v">Not comparable</div><div class="n">Matching per-part units were not available</div></div>';
+        gapCards = '<div class="card kpi"><div class="n">Extrusion / Vulcanizer balance</div><div class="v">Not comparable</div><div class="n">Both stage quantities and compatible units are needed</div></div>';
       }
     }
     const rows = analysis.parts.map(part => {
@@ -978,10 +994,10 @@
       '<div class="sm">' + escapeHtml(workbookName || 'Current workbook') + ' · source sheets: ' +
       escapeHtml(analysis.sources.join(', ')) + '</div></div>' +
       '<div class="grid g4" style="margin:12px 0">' +
-      '<div class="card kpi"><div class="n">Parts with stage data</div><div class="v">' + analysis.parts.length +
-      '</div><div class="n">Matched using customer and part number where available</div></div>' +
-      stageCards + gapCard + '</div>' +
-      '<div class="sm">Stage quantities come from the best-matching part-level production columns. A stage gap or target shortfall is shown only when the compared quantities have compatible units; totals in different units are kept separate.</div>' +
+      '<div class="card kpi"><div class="n">Part records tracked</div><div class="v">' + analysis.parts.length +
+      '</div><div class="n">Distinct customer / part-number records with stage data</div></div>' +
+      stageCards + gapCards + '</div>' +
+      '<div class="sm">Stage cards show total workbook quantity and the number of part numbers with a positive recorded output. Stage balance uses only part records with both Extrusion and Vulcanizer quantities in compatible units; it is a workbook comparison, not confirmed physical WIP. Totals in different units stay separate.</div>' +
       '<div class="row" style="margin:10px 0"><input type="search" data-production-stages-search placeholder="Search customer, part, stage output, reason, or evidence..." aria-label="Search production stages" style="max-width:460px;width:100%">' +
       '<span class="sm" data-production-stages-count>' + analysis.parts.length + ' parts</span></div>' +
       '<div class="tw"><table><thead><tr><th>Customer</th><th>Part No. / Name</th><th>Total Schedule</th><th>Total Completion</th><th>Adherence %</th><th>Remaining</th><th>Days of cover</th>' +
