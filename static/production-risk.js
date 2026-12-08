@@ -598,7 +598,7 @@
   const STAGE_QUANTITY = /\b(?:qty|quantity|production|prodn|produced|output|completion|completed|actual|count|total|ok|good|ft|feet|foot|mtr|meter|metre|pcs|pieces|nos)\b/i;
   const STAGE_GENERIC_QUANTITY = /\b(?:qty|quantity|production|prodn|produced|output|completion|completed|actual|count|total)\b/i;
   const GENERIC_PRODUCTION_QUANTITY = /\b(?:actual\s+production|production\s+(?:qty|quantity|output)|total\s+production|produced\s+(?:qty|quantity)|actual\s+output)\b/i;
-  const STAGE_NOT_OUTPUT = /\b(?:schedule|scheduled|requirement|balance|wip|stock|reject(?:ed|ion)?|scrap|weight|kg|value|rate|capacity|shift|days?|hours?|hrs?)\b|%/i;
+  const STAGE_NOT_OUTPUT = /\b(?:schedule|scheduled|requirement|bal(?:ance)?|wip|stock|reject(?:ed|ion)?|scrap|weight|kg|value|rate|capacity|shift|days?|hours?|hrs?)\b|%/i;
   const STAGE_NOT_TARGET = /\b(?:value|amount|rate|price|cost)\b|[₹$€£]/i;
   const UNIT_COLUMN = /^(?:uom|unit|qty unit|quantity unit|unit of measure)$/i;
   const stageHeaders = sheet => Array.isArray(sheet.stageHeaders) ? sheet.stageHeaders : sheet.head;
@@ -722,6 +722,8 @@
   function analyzeStages(sheets) {
     const candidates = (sheets || []).map(stageCandidates).filter(Boolean);
     if (!candidates.length) return { stages: [], parts: [], sources: [] };
+    const summary = findSummary(sheets || []);
+    const hasScheduleCompletion = !!summary;
     candidates.sort((left, right) => right.score - left.score);
     const pairedSource = candidates.find(source => Object.keys(source.stageCols).length > 1);
     const selected = {};
@@ -733,9 +735,11 @@
         if (!selected[key]) selected[key] = source;
       });
     });
+    if (hasScheduleCompletion) delete selected[GENERIC_PRODUCTION.key];
 
     const operations = STAGE_OPERATIONS.concat(GENERIC_PRODUCTION)
       .filter(operation => selected[operation.key]);
+    if (!operations.length) return { stages: [], parts: [], sources: [] };
     const parts = new Map();
     const ensurePart = (source, row, key) => {
       let part = parts.get(key);
@@ -790,12 +794,12 @@
       }
     }
 
-    const summary = findSummary(sheets || []);
     const signalIndex = buildSourceSignalIndex(sheets || []);
     if (summary) {
       const summarySource = {
         sheet: summary,
         keyCols: rowKeyCols(summary),
+        partNameIndex: column(summary, /^part name$|^product name$|^item description$|^description$/i),
         unitIndex: summary.head.findIndex(header => UNIT_COLUMN.test(String(header || '').trim()))
       };
       const scheduleIndex = column(summary, SCHEDULE_COLUMN);
@@ -804,8 +808,8 @@
       const reasonIndex = column(summary, /reason of shortage|reson of shortage|critical reason/i);
       summary.rows.forEach(row => {
         const key = keyFor(row, summarySource.keyCols.customer, summarySource.keyCols.part);
-        const part = parts.get(key);
-        if (!part) return;
+        if (!key) return;
+        const part = ensurePart(summarySource, row, key);
         [
           { key: 'schedule', index: scheduleIndex },
           { key: 'completion', index: completionIndex }
@@ -852,10 +856,10 @@
         header: selected[operation.key].stageCols[operation.key].header,
         sheet: selected[operation.key].sheet.name
       })),
-      parts: Array.from(parts.values()).filter(part => Object.keys(part.stages).length),
+      parts: Array.from(parts.values()),
       sources: Array.from(new Set(Object.keys(selected).map(key =>
         selected[key].sheet.name
-      )))
+      ).concat(summary ? summary.name : [])))
     };
   }
 
@@ -863,20 +867,13 @@
     const analysis = analyzeStages(sheets);
     if (!analysis.stages.length || !analysis.parts.length) return '';
     const partNumberLabel = count => count === 1 ? 'part number' : 'part numbers';
+    const scheduleFor = part => part.schedule && part.schedule.size ? part.schedule : part.target;
     const extrusion = analysis.stages.find(stage => stage.key === 'extrusion');
     const vulcanizer = analysis.stages.find(stage => stage.key === 'vulcanizer');
-    const comparablePairs = [];
-    analysis.parts.forEach(part => {
-      const ext = extrusion ? oneAmount(part.stages[extrusion.key]) : null;
-      const vul = vulcanizer ? oneAmount(part.stages[vulcanizer.key]) : null;
-      if (ext && vul && comparableAmounts(ext, vul)) {
-        comparablePairs.push({ ext: ext.value, vul: vul.value, unit: ext.unit });
-      }
-    });
-    const totalByStage = stage => {
+    const aggregatePartAmounts = selectAmounts => {
       const byUnit = new Map();
       analysis.parts.forEach(part => {
-        const values = part.stages[stage.key];
+        const values = selectAmounts(part);
         if (!values) return;
         values.forEach(amount => {
           const key = normalize(amount.unit) || 'workbookunits';
@@ -885,50 +882,120 @@
           else byUnit.set(key, { value: amount.value, unit: amount.unit });
         });
       });
-      return amountLabel(byUnit);
+      return byUnit;
     };
+    const scheduleTotals = aggregatePartAmounts(scheduleFor);
+    const completionTotals = aggregatePartAmounts(part => part.completion);
+    const progressByUnit = new Map();
+    let progressComparedCount = 0;
+    let behindScheduleCount = 0;
+    analysis.parts.forEach(part => {
+      const schedule = oneAmount(scheduleFor(part));
+      const completion = oneAmount(part.completion);
+      if (!schedule || !completion || !comparableAmounts(schedule, completion)) return;
+      const unitKey = normalize(schedule.unit) || 'workbookunits';
+      const progress = progressByUnit.get(unitKey) || {
+        schedule: 0,
+        completion: 0,
+        remaining: 0,
+        unit: schedule.unit
+      };
+      progress.schedule += schedule.value;
+      progress.completion += completion.value;
+      progress.remaining += Math.max(schedule.value - completion.value, 0);
+      progressByUnit.set(unitKey, progress);
+      progressComparedCount += 1;
+      if (completion.value < schedule.value) behindScheduleCount += 1;
+    });
+    const remainingByUnit = new Map();
+    progressByUnit.forEach((progress, unitKey) => {
+      remainingByUnit.set(unitKey, { value: progress.remaining, unit: progress.unit });
+    });
+    const adherenceLabel = progressByUnit.size
+      ? Array.from(progressByUnit.values()).map(progress =>
+        (progress.schedule > 0
+          ? formatQty(progress.completion / progress.schedule * 100) + '%'
+          : '—') + ' (' + escapeHtml(progress.unit) + ')'
+      ).join(' / ')
+      : 'Not comparable';
+    const schedulePartCount = analysis.parts.filter(part => {
+      const schedule = scheduleFor(part);
+      return schedule && schedule.size;
+    }).length;
+    const overviewCards =
+      '<div class="card kpi"><div class="n">Total Schedule</div><div class="v">' +
+      (scheduleTotals.size ? amountLabel(scheduleTotals) : 'Not provided') +
+      '</div><div class="n">' + schedulePartCount + ' scheduled ' +
+      partNumberLabel(schedulePartCount) + '</div></div>' +
+      '<div class="card kpi"><div class="n">Schedule achieved · actual completion</div><div class="v">' +
+      adherenceLabel + '</div><div class="sm">Actual completion: ' +
+      (completionTotals.size ? amountLabel(completionTotals) : 'Not provided') +
+      '</div><div class="sm">Schedule remaining / shortfall: ' +
+      (progressByUnit.size ? amountLabel(remainingByUnit) : 'Not comparable') +
+      '</div><div class="n">' + progressComparedCount + ' comparable · ' +
+      Math.max(schedulePartCount - progressComparedCount, 0) + ' not comparable · ' +
+      behindScheduleCount + ' ' + partNumberLabel(behindScheduleCount) +
+      ' below schedule</div></div>';
+    const stageNeedForPart = (stage, part) => {
+      const schedule = oneAmount(scheduleFor(part));
+      const actual = oneAmount(part.stages[stage.key]);
+      if (!schedule || !actual || !comparableAmounts(actual, schedule)) return null;
+      return {
+        value: Math.max(schedule.value - actual.value, 0),
+        unit: schedule.unit
+      };
+    };
+    const stageRequirements = new Map();
+    analysis.stages.forEach(stage => {
+      const byUnit = new Map();
+      let comparableCount = 0;
+      let belowCount = 0;
+      analysis.parts.forEach(part => {
+        const need = stageNeedForPart(stage, part);
+        if (!need) return;
+        const unitKey = normalize(need.unit) || 'workbookunits';
+        const current = byUnit.get(unitKey);
+        if (current) current.value += need.value;
+        else byUnit.set(unitKey, { value: need.value, unit: need.unit });
+        comparableCount += 1;
+        if (need.value > 0) belowCount += 1;
+      });
+      stageRequirements.set(stage.key, {
+        amounts: byUnit,
+        comparableCount: comparableCount,
+        belowCount: belowCount
+      });
+    });
+    const totalByStage = stage => amountLabel(
+      aggregatePartAmounts(part => part.stages[stage.key])
+    );
     const stageCards = analysis.stages.map(stage => {
       const partCount = analysis.parts.filter(part => {
         const values = part.stages[stage.key];
         return values && Array.from(values.values()).some(amount => amount.value > 0);
       }).length;
-      const label = stage.key === 'extrusion' ? 'Extrusion produced' :
-        stage.key === 'vulcanizer' ? 'Vulcanizer cured' : stage.label + ' output';
+      const requirement = stageRequirements.get(stage.key);
+      const label = stage.key === 'extrusion' ? 'Extrusion needed to meet schedule' :
+        stage.key === 'vulcanizer' ? 'Vulcanizer curing needed to meet schedule' :
+          stage.label + ' needed to meet schedule';
       return '<div class="card kpi"><div class="n">' + escapeHtml(label) + '</div><div class="v">' +
-        totalByStage(stage) + '</div><div class="n">' + partCount + ' ' +
-        partNumberLabel(partCount) + ' with recorded output</div><div class="n">' +
-        escapeHtml(stage.sheet + ' · ' + stage.header) + '</div></div>';
+        (requirement.amounts.size ? amountLabel(requirement.amounts) : 'Not comparable') +
+        '</div><div class="sm">Recorded output: ' + totalByStage(stage) + '</div><div class="sm">' +
+        partCount + ' ' + partNumberLabel(partCount) + ' with output · ' +
+        requirement.belowCount + ' below schedule</div><div class="n">' +
+        requirement.comparableCount + ' ' + partNumberLabel(requirement.comparableCount) +
+        ' comparable · ' + Math.max(schedulePartCount - requirement.comparableCount, 0) +
+        ' not comparable</div></div>';
     }).join('');
-    let gapCards = '';
-    if (extrusion && vulcanizer) {
-      if (comparablePairs.length) {
-        const gapByDirection = difference => {
-          const byUnit = new Map();
-          comparablePairs.forEach(pair => {
-            const unitKey = normalize(pair.unit) || 'workbookunits';
-            const amount = Math.max(difference(pair), 0);
-            const current = byUnit.get(unitKey);
-            if (current) current.value += amount;
-            else byUnit.set(unitKey, { value: amount, unit: pair.unit });
-          });
-          return byUnit;
-        };
-        const extrusionAhead = comparablePairs.filter(pair => pair.ext > pair.vul).length;
-        const vulcanizerAhead = comparablePairs.filter(pair => pair.vul > pair.ext).length;
-        gapCards = '<div class="card kpi"><div class="n">Stage balance · matched units</div>' +
-          '<div class="sm">Extrusion ahead: <strong>' +
-          amountLabel(gapByDirection(pair => pair.ext - pair.vul)) + '</strong> · ' +
-          extrusionAhead + ' ' + partNumberLabel(extrusionAhead) +
-          '</div><div class="sm">Vulcanizer ahead: <strong>' +
-          amountLabel(gapByDirection(pair => pair.vul - pair.ext)) + '</strong> · ' +
-          vulcanizerAhead + ' ' + partNumberLabel(vulcanizerAhead) + '</div><div class="n">' +
-          comparablePairs.length + ' ' + partNumberLabel(comparablePairs.length) + ' compared</div></div>';
-      } else {
-        gapCards = '<div class="card kpi"><div class="n">Extrusion / Vulcanizer balance</div><div class="v">Not comparable</div><div class="n">Both stage quantities and compatible units are needed</div></div>';
-      }
-    }
+    const stageNeedText = (stage, part) => {
+      const need = stageNeedForPart(stage, part);
+      return need ? formatQty(need.value) + ' ' + escapeHtml(need.unit) : '—';
+    };
+    const otherStages = analysis.stages.filter(stage =>
+      stage.key !== 'extrusion' && stage.key !== 'vulcanizer'
+    );
     const rows = analysis.parts.map(part => {
-      const schedule = part.schedule && part.schedule.size ? part.schedule : part.target;
+      const schedule = scheduleFor(part);
       const scheduleAmount = oneAmount(schedule);
       const completionAmount = oneAmount(part.completion);
       const scheduleText = schedule ? amountLabel(schedule) : '—';
@@ -951,12 +1018,14 @@
           (extAmount.value > vulAmount.value ? 'Extrusion ahead by ' : 'Vulcanizer ahead by ') +
           formatQty(difference) + ' ' + escapeHtml(extAmount.unit);
       }
-      const shortfall = analysis.stages.map(stage => {
-        const actual = oneAmount(part.stages[stage.key]);
-        const plan = oneAmount(schedule);
-        if (!actual || !plan || !comparableAmounts(actual, plan) || actual.value >= plan.value) return '';
-        return stage.label + ': ' + formatQty(plan.value - actual.value) + ' ' + escapeHtml(actual.unit);
+      const otherShortfalls = otherStages.map(stage => {
+        const need = stageNeedForPart(stage, part);
+        return need && need.value > 0
+          ? stage.label + ': ' + formatQty(need.value) + ' ' + escapeHtml(need.unit)
+          : '';
       }).filter(Boolean).join('; ') || '—';
+      const extrusionNeed = extrusion ? stageNeedText(extrusion, part) : '';
+      const vulcanizerNeed = vulcanizer ? stageNeedText(vulcanizer, part) : '';
       const summaryReasonKeys = new Set((part.shortageReasons || []).map(normalize));
       const evidenceSignals = (part.sourceSignals || []).filter(signal =>
         !summaryReasonKeys.has(normalize(signal.value))
@@ -973,7 +1042,8 @@
       });
       const searchText = [
         part.customer, part.partNo, part.partName, scheduleText, completionText,
-        adherence, remaining, part.daysCover, reason, evidence,
+        adherence, remaining, part.daysCover, extrusionNeed, vulcanizerNeed,
+        otherShortfalls, reason, evidence,
         ...analysis.stages.map(stage => amountLabel(part.stages[stage.key]))
       ].join(' ');
       return '<tr data-production-stage-row data-search="' + escapeHtml(searchText) +
@@ -983,28 +1053,31 @@
         '</td><td>' + remaining + '</td><td>' +
         (part.daysCover == null ? '—' : formatQty(part.daysCover) + ' days') + '</td>' +
         analysis.stages.map(stage => '<td>' + amountLabel(part.stages[stage.key]) + '</td>').join('') +
+        (extrusion ? '<td>' + extrusionNeed + '</td>' : '') +
+        (vulcanizer ? '<td>' + vulcanizerNeed + '</td>' : '') +
         (extrusion && vulcanizer ? '<td>' + stageGap + '</td>' : '') +
-        '<td>' + shortfall + '</td><td>' + escapeHtml(reason) +
+        (otherStages.length ? '<td>' + otherShortfalls + '</td>' : '') +
+        '<td>' + escapeHtml(reason) +
         (evidence === '—' ? '' : '<div class="sm">' + escapeHtml(evidence) + '</div>') +
         '</td></tr>';
     }).join('');
     const headers = analysis.stages.map(stage => '<th>' + escapeHtml(stage.label + ' · ' + stage.header) + '</th>').join('');
+    const needHeaders = (extrusion ? '<th>Extrusion remaining to schedule</th>' : '') +
+      (vulcanizer ? '<th>Vulcanizer remaining to schedule</th>' : '');
     return '<section class="production-stages">' +
       '<div class="card"><div class="eyebrow">Workbook-based stage tracking</div><h2>Production Stages</h2>' +
       '<div class="sm">' + escapeHtml(workbookName || 'Current workbook') + ' · source sheets: ' +
       escapeHtml(analysis.sources.join(', ')) + '</div></div>' +
-      '<div class="grid g4" style="margin:12px 0">' +
-      '<div class="card kpi"><div class="n">Part records tracked</div><div class="v">' + analysis.parts.length +
-      '</div><div class="n">Distinct customer / part-number records with stage data</div></div>' +
-      stageCards + gapCards + '</div>' +
-      '<div class="sm">Stage cards show total workbook quantity and the number of part numbers with a positive recorded output. Stage balance uses only part records with both Extrusion and Vulcanizer quantities in compatible units; it is a workbook comparison, not confirmed physical WIP. Totals in different units stay separate.</div>' +
+      '<div class="grid g4" style="margin:12px 0">' + overviewCards + stageCards + '</div>' +
+      '<div class="sm">Schedule adherence and stage requirements are calculated only for matching part records with compatible units. Missing stage quantities are not assumed to be zero. Stage output totals keep different units separate.</div>' +
       '<div class="row" style="margin:10px 0"><input type="search" data-production-stages-search placeholder="Search customer, part, stage output, reason, or evidence..." aria-label="Search production stages" style="max-width:460px;width:100%">' +
       '<span class="sm" data-production-stages-count>' + analysis.parts.length + ' parts</span></div>' +
       '<div class="tw"><table><thead><tr><th>Customer</th><th>Part No. / Name</th><th>Total Schedule</th><th>Total Completion</th><th>Adherence %</th><th>Remaining</th><th>Days of cover</th>' +
-      headers + (extrusion && vulcanizer ? '<th>Stage difference (direction shown)</th>' : '') +
-      '<th>Below target (comparable units only)</th><th>Critical reason / workbook evidence</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-      '<div class="sm" style="margin:8px 0">Adherence and Remaining are calculated only when schedule and completion units are compatible. Days of cover and reason/evidence are shown only when present in the workbook.</div>' +
-      '<details class="card"><summary>How stage differences are calculated</summary><p class="sm">Rows are matched by customer and part number. When a sheet contains multiple stage columns, its part-level figures are preferred so separate reports are not added together twice. Extrusion ahead of Vulcanizer = Extrusion quantity minus Vulcanizer quantity, floored at zero. Below target = schedule/target minus stage output, floored at zero. These comparisons are omitted when units differ or are not sufficiently identified. No capacity, cycle time, yield, or production target is invented.</p></details>' +
+      headers + needHeaders + (extrusion && vulcanizer ? '<th>Stage difference (direction shown)</th>' : '') +
+      (otherStages.length ? '<th>Other stage shortfall</th>' : '') +
+      '<th>Critical reason / workbook evidence</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<div class="sm" style="margin:8px 0">Adherence = compatible actual completion ÷ schedule. Stage remaining = max(schedule − stage output, 0), shown only when both quantities and units match. Days of cover and reason/evidence appear only when present in the workbook.</div>' +
+      '<details class="card"><summary>How stage differences are calculated</summary><p class="sm">Rows are matched by customer and part number. When a sheet contains multiple stage columns, its part-level figures are preferred so separate reports are not added together twice. Extrusion remaining and Vulcanizer remaining compare each stage output with the schedule; missing stage values are not treated as zero. Stage difference compares Extrusion with Vulcanizer only when both values and units are available. These comparisons are omitted when units differ or are not sufficiently identified. No capacity, cycle time, yield, or production target is invented.</p></details>' +
       '</section>';
   }
 
