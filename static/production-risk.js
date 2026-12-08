@@ -896,6 +896,23 @@
     if (!analysis.stages.length || !analysis.parts.length) return '';
     const partNumberLabel = count => count === 1 ? 'part number' : 'part numbers';
     const scheduleFor = part => part.schedule && part.schedule.size ? part.schedule : part.target;
+    const adherenceFor = part => {
+      const schedule = oneAmount(scheduleFor(part));
+      const completion = oneAmount(part.completion);
+      return schedule && schedule.value > 0 && completion &&
+        comparableAmounts(schedule, completion)
+        ? completion.value / schedule.value * 100
+        : null;
+    };
+    const sortedParts = analysis.parts.map((part, index) => ({
+      part: part,
+      index: index,
+      adherence: adherenceFor(part)
+    })).sort((left, right) => {
+      if (left.adherence == null) return right.adherence == null ? left.index - right.index : 1;
+      if (right.adherence == null) return -1;
+      return left.adherence - right.adherence || left.index - right.index;
+    });
     const extrusion = analysis.stages.find(stage => stage.key === 'extrusion');
     const vulcanizer = analysis.stages.find(stage => stage.key === 'vulcanizer');
     const aggregatePartAmounts = selectAmounts => {
@@ -1042,7 +1059,7 @@
     const otherStages = analysis.stages.filter(stage =>
       stage.key !== 'extrusion' && stage.key !== 'vulcanizer'
     );
-    const rows = analysis.parts.map(part => {
+    const rows = sortedParts.map(({ part }) => {
       const schedule = scheduleFor(part);
       const scheduleAmount = oneAmount(schedule);
       const completionAmount = oneAmount(part.completion);
@@ -1050,12 +1067,13 @@
       const completionText = part.completion ? amountLabel(part.completion) : '—';
       const comparableSchedule = scheduleAmount && completionAmount &&
         comparableAmounts(scheduleAmount, completionAmount);
+      const adherenceValue = adherenceFor(part);
       const remaining = comparableSchedule
         ? formatQty(Math.max(scheduleAmount.value - completionAmount.value, 0)) +
           ' ' + escapeHtml(scheduleAmount.unit)
         : '—';
-      const adherence = comparableSchedule && scheduleAmount.value > 0
-        ? formatQty(completionAmount.value / scheduleAmount.value * 100) + '%'
+      const adherence = adherenceValue != null
+        ? formatQty(adherenceValue) + '%'
         : '—';
       const extAmount = extrusion ? oneAmount(part.stages[extrusion.key]) : null;
       const vulAmount = vulcanizer ? oneAmount(part.stages[vulcanizer.key]) : null;
@@ -1119,6 +1137,7 @@
       '<div class="grid g4" style="margin:12px 0">' + overviewCards + stageCards + '</div>' +
       '<div class="sm">' + escapeHtml(unitNote) +
       ' Schedule adherence uses the schedule and completion fields from the same summary basis. Missing stage quantities are not assumed to be zero; stage output totals keep different units separate.</div>' +
+      '<div class="sm">Parts are sorted by adherence from lowest to highest; missing or incomparable adherence values appear last.</div>' +
       '<div class="row" style="margin:10px 0"><input type="search" data-production-stages-search placeholder="Search customer, part, stage output, reason, or evidence..." aria-label="Search production stages" style="max-width:460px;width:100%">' +
       '<span class="sm" data-production-stages-count>' + analysis.parts.length + ' parts</span></div>' +
       '<div class="tw"><table><thead><tr><th>Customer</th><th>Part No. / Name</th><th>Total Schedule</th><th>Total Completion</th><th>Adherence %</th><th>Remaining</th><th>Days of cover</th>' +

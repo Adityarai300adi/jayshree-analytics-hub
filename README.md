@@ -20,6 +20,8 @@ missing, a common unit is inferred only from explicitly unit-labeled stage outpu
 same sheet, and only for those matching stages; the dashboard labels this inference for
 verification. Unlabeled production quantities are compared in workbook units, while explicit
 unit conflicts remain incomparable. Part-level search supports planning.
+The Production Stages part table sorts schedule adherence from lowest to highest; records
+without comparable adherence appear after the ranked records.
 
 Runs on any computer, serves everyone on your WiFi/LAN, and needs **no internet** after install.
 
