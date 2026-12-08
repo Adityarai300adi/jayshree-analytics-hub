@@ -676,13 +676,16 @@
       ? String(row[source.unitIndex]).trim()
       : '';
     const unit = headerUnit || rowUnit || 'workbook units';
+    const header = String(field.header || '');
     return {
       value: value,
       unit: unit,
       unitSource: headerUnit ? 'header' : rowUnit ? 'row' : 'unknown',
       measureKind: headerUnit || rowUnit
         ? normalize(unit)
-        : /\b(?:qty|quantity|pcs|pieces|nos|count)\b/i.test(field.header) ? 'quantity' : '',
+        : SCHEDULE_COLUMN.test(header) || COMPLETION_COLUMN.test(header)
+          ? 'production-quantity'
+          : /\b(?:qty|quantity|pcs|pieces|nos|count)\b/i.test(header) ? 'quantity' : '',
       source: source.sheet.name
     };
   }
@@ -832,6 +835,45 @@
         }
       });
     }
+    const unitBasisSheet = summary || (targetSource && targetSource.sheet);
+    const stageUnits = Object.keys(selected).map(key => ({
+      source: selected[key],
+      field: selected[key].stageCols[key],
+      unit: explicitUnit(selected[key].stageCols[key].header)
+    }));
+    const inferredStageUnit = unitBasisSheet && stageUnits.length &&
+      stageUnits.every(stage => stage.source.sheet === unitBasisSheet &&
+        stage.unit && normalize(stage.unit) === normalize(stageUnits[0].unit))
+      ? stageUnits[0].unit
+      : '';
+    let unitInference = null;
+    if (inferredStageUnit) {
+      parts.forEach(part => {
+        const amounts = ['schedule', 'completion', 'target']
+          .flatMap(key => part[key] ? Array.from(part[key].values()) : []);
+        const conflictingUnit = amounts.some(amount =>
+          amount.unitSource !== 'unknown' &&
+          normalize(amount.unit) !== normalize(inferredStageUnit)
+        );
+        if (conflictingUnit) return;
+        ['schedule', 'completion', 'target'].forEach(key => {
+          const values = part[key];
+          if (!values || values.size !== 1) return;
+          const amount = values.values().next().value;
+          if (amount.unitSource !== 'unknown') return;
+          part[key] = new Map([[normalize(inferredStageUnit), {
+            ...amount,
+            unit: inferredStageUnit,
+            unitSource: 'inferred',
+            measureKind: normalize(inferredStageUnit)
+          }]]);
+          unitInference = {
+            unit: inferredStageUnit,
+            sheet: unitBasisSheet.name
+          };
+        });
+      });
+    }
     (sheets || []).forEach(sheet => {
       const daysIndex = column(sheet, /days? (?:to|of) cover/i);
       if (daysIndex < 0) return;
@@ -857,6 +899,7 @@
         sheet: selected[operation.key].sheet.name
       })),
       parts: Array.from(parts.values()),
+      unitInference: unitInference,
       sources: Array.from(new Set(Object.keys(selected).map(key =>
         selected[key].sheet.name
       ).concat(summary ? summary.name : [])))
@@ -987,6 +1030,11 @@
         ' comparable · ' + Math.max(schedulePartCount - requirement.comparableCount, 0) +
         ' not comparable</div></div>';
     }).join('');
+    const unitNote = analysis.unitInference
+      ? 'Schedule/completion unit inferred as ' + analysis.unitInference.unit +
+        ' from the explicitly labeled stage outputs on ' + analysis.unitInference.sheet +
+        '; verify this inferred basis in the workbook.'
+      : 'When the workbook does not identify a compatible unit, stage shortfalls are not calculated rather than mixing unlike quantities.';
     const stageNeedText = (stage, part) => {
       const need = stageNeedForPart(stage, part);
       return need ? formatQty(need.value) + ' ' + escapeHtml(need.unit) : '—';
@@ -1069,7 +1117,8 @@
       '<div class="sm">' + escapeHtml(workbookName || 'Current workbook') + ' · source sheets: ' +
       escapeHtml(analysis.sources.join(', ')) + '</div></div>' +
       '<div class="grid g4" style="margin:12px 0">' + overviewCards + stageCards + '</div>' +
-      '<div class="sm">Schedule adherence and stage requirements are calculated only for matching part records with compatible units. Missing stage quantities are not assumed to be zero. Stage output totals keep different units separate.</div>' +
+      '<div class="sm">' + escapeHtml(unitNote) +
+      ' Schedule adherence uses the schedule and completion fields from the same summary basis. Missing stage quantities are not assumed to be zero; stage output totals keep different units separate.</div>' +
       '<div class="row" style="margin:10px 0"><input type="search" data-production-stages-search placeholder="Search customer, part, stage output, reason, or evidence..." aria-label="Search production stages" style="max-width:460px;width:100%">' +
       '<span class="sm" data-production-stages-count>' + analysis.parts.length + ' parts</span></div>' +
       '<div class="tw"><table><thead><tr><th>Customer</th><th>Part No. / Name</th><th>Total Schedule</th><th>Total Completion</th><th>Adherence %</th><th>Remaining</th><th>Days of cover</th>' +
