@@ -8,6 +8,9 @@ item-wise planned-versus-actual summary when the workbook has clearly matching i
 plan/actual columns; MIS charts keep different units separate.
 An optional, separate Production Risk & Planning panel also appears when the workbook
 has recognizable part schedule and completion fields.
+An optional **Production Stages** view detects part-level process outputs, including
+Extrusion and Vulcanizer, matches the same part across stages, and compares quantities
+only when their units are compatible.
 
 Runs on any computer, serves everyone on your WiFi/LAN, and needs **no internet** after install.
 
@@ -215,6 +218,13 @@ For email codes, the server sends through Brevo and stores a keyed hash for up t
    the 3/7-day cover thresholds are not a dated forecast. To remove the feature, remove its script
    include, Critical Parts navigation/section, and render hooks from `static/index.html`, plus
    `static/production-risk.js`.
+8. When part-level production columns identify process outputs, **Production Stages** shows
+   totals and per-part quantities for detected operations such as Extrusion, Vulcanizer,
+   Moulding, Mixing, Cutting, and Packing. Rows are matched by customer and part number when
+   available. It prefers a single sheet containing multiple stage totals to avoid double-counting
+   overlapping stage reports. It compares stage quantities to each other or to a schedule only
+   when their units match; missing or incompatible units are shown as not comparable. No
+   production target, capacity, or yield is invented.
 
 ## Security notes
 

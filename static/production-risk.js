@@ -581,6 +581,321 @@
       '</div>';
   }
 
+  const STAGE_OPERATIONS = [
+    { key: 'extrusion', label: 'Extrusion', pattern: /\b(?:extrusion|extruder|ext)\b/i },
+    { key: 'vulcanizer', label: 'Vulcanizer', pattern: /\b(?:vulcan\w*|vulc|vul|curing|cure)\b/i },
+    { key: 'mixing', label: 'Mixing', pattern: /\bmixing\b/i },
+    { key: 'moulding', label: 'Moulding', pattern: /\b(?:moulding|molding)\b/i },
+    { key: 'braiding', label: 'Braiding', pattern: /\b(?:braiding|braid)\b/i },
+    { key: 'knitting', label: 'Knitting', pattern: /\bknitting\b/i },
+    { key: 'cutting', label: 'Cutting', pattern: /\bcutting\b/i },
+    { key: 'assembly', label: 'Assembly', pattern: /\bassembly\b/i },
+    { key: 'inspection', label: 'Inspection', pattern: /\binspection\b/i },
+    { key: 'packing', label: 'Packing', pattern: /\bpacking\b/i },
+    { key: 'winding', label: 'Winding', pattern: /\bwinding\b/i }
+  ];
+  const GENERIC_PRODUCTION = { key: 'production', label: 'Production' };
+  const STAGE_QUANTITY = /\b(?:qty|quantity|production|prodn|produced|output|completion|completed|actual|count|total|ok|good|ft|feet|foot|mtr|meter|metre|pcs|pieces|nos)\b/i;
+  const STAGE_GENERIC_QUANTITY = /\b(?:qty|quantity|production|prodn|produced|output|completion|completed|actual|count|total)\b/i;
+  const GENERIC_PRODUCTION_QUANTITY = /\b(?:actual\s+production|production\s+(?:qty|quantity|output)|total\s+production|produced\s+(?:qty|quantity)|actual\s+output)\b/i;
+  const STAGE_NOT_OUTPUT = /\b(?:schedule|scheduled|requirement|balance|wip|stock|reject(?:ed|ion)?|scrap|weight|kg|value|rate|capacity|shift|days?|hours?|hrs?)\b|%/i;
+  const STAGE_NOT_TARGET = /\b(?:value|amount|rate|price|cost)\b|[₹$€£]/i;
+  const UNIT_COLUMN = /^(?:uom|unit|qty unit|quantity unit|unit of measure)$/i;
+  const stageHeaders = sheet => Array.isArray(sheet.stageHeaders) ? sheet.stageHeaders : sheet.head;
+  const stageTargetHeader = header => SCHEDULE_COLUMN.test(String(header || '')) &&
+    !STAGE_NOT_TARGET.test(String(header || ''));
+
+  function explicitUnit(header) {
+    const text = String(header || '');
+    if (/\b(?:feet|foot|ft)\b/i.test(text)) return 'ft';
+    if (/\b(?:meters?|metres?|mtrs?)\b/i.test(text)) return 'm';
+    if (/\b(?:pieces?|pcs|nos)\b/i.test(text)) return 'pcs';
+    if (/\b(?:kg|kgs|kilograms?)\b/i.test(text)) return 'kg';
+    return '';
+  }
+
+  function stageHeaderScore(header, explicitStage) {
+    const text = String(header || '');
+    return (explicitStage ? 8 : 0) +
+      (/\btotal\b/i.test(text) ? 5 : 0) +
+      (/\b(?:production|prodn|output|produced|completion|actual)\b/i.test(text) ? 5 : 0) +
+      (/\b(?:ok|good)\b/i.test(text) ? 2 : 0) +
+      (explicitUnit(text) ? 1 : 0);
+  }
+
+  function stageCandidates(sheet) {
+    const headers = stageHeaders(sheet);
+    const headerSheet = { head: headers };
+    const keyCols = rowKeyCols(headerSheet);
+    if (keyCols.part < 0) return null;
+    const sheetOperation = STAGE_OPERATIONS.find(operation => operation.pattern.test(sheet.name));
+    const unitIndex = headers.findIndex(header => UNIT_COLUMN.test(String(header || '').trim()));
+    const partNameIndex = column(headerSheet, /^part name$|^product name$|^item description$|^description$/i);
+    const hasNamedStage = headers.some(header =>
+      STAGE_OPERATIONS.some(operation => operation.pattern.test(String(header || '')))
+    );
+    const stageCols = {};
+    headers.forEach((header, index) => {
+      if (!sheet.cols[index] || sheet.cols[index].t !== 'num') return;
+      const label = String(header || '').trim();
+      if (!label || STAGE_NOT_OUTPUT.test(label)) return;
+      const namedOperation = STAGE_OPERATIONS.find(operation => operation.pattern.test(label));
+      const operation = namedOperation ||
+        (sheetOperation && STAGE_GENERIC_QUANTITY.test(label) ? sheetOperation :
+          !sheetOperation && !hasNamedStage && GENERIC_PRODUCTION_QUANTITY.test(label)
+            ? GENERIC_PRODUCTION : null);
+      if (!operation || !(namedOperation ? STAGE_QUANTITY :
+        operation === GENERIC_PRODUCTION ? GENERIC_PRODUCTION_QUANTITY : STAGE_GENERIC_QUANTITY).test(label)) return;
+      const score = stageHeaderScore(label, !!namedOperation);
+      if (!stageCols[operation.key] || score > stageCols[operation.key].score) {
+        stageCols[operation.key] = { operation: operation, index: index, header: label, score: score };
+      }
+    });
+    const stageCount = Object.keys(stageCols).length;
+    if (!stageCount) return null;
+    const hasSchedule = headers.some(stageTargetHeader);
+    const score = stageCount * 20 +
+      Object.keys(stageCols).reduce((total, key) => total + stageCols[key].score, 0) +
+      (hasSchedule ? 3 : 0) +
+      (partNameIndex >= 0 ? 2 : 0);
+    return {
+      sheet: sheet,
+      keyCols: keyCols,
+      unitIndex: unitIndex,
+      partNameIndex: partNameIndex,
+      stageCols: stageCols,
+      score: score
+    };
+  }
+
+  function amountForRow(row, field, source) {
+    const value = number(row[field.index]);
+    if (value == null) return null;
+    const headerUnit = explicitUnit(field.header);
+    const rowUnit = source.unitIndex >= 0 && row[source.unitIndex] != null
+      ? String(row[source.unitIndex]).trim()
+      : '';
+    const unit = headerUnit || rowUnit || 'workbook units';
+    return {
+      value: value,
+      unit: unit,
+      unitSource: headerUnit ? 'header' : rowUnit ? 'row' : 'unknown',
+      measureKind: headerUnit || rowUnit
+        ? normalize(unit)
+        : /\b(?:qty|quantity|pcs|pieces|nos|count)\b/i.test(field.header) ? 'quantity' : '',
+      source: source.sheet.name
+    };
+  }
+
+  function addStageAmount(target, key, amount) {
+    if (!target[key]) target[key] = new Map();
+    const unitKey = normalize(amount.unit) || 'workbookunits';
+    const current = target[key].get(unitKey);
+    if (current) current.value += amount.value;
+    else target[key].set(unitKey, {
+      value: amount.value,
+      unit: amount.unit,
+      unitSource: amount.unitSource,
+      measureKind: amount.measureKind,
+      source: amount.source
+    });
+  }
+
+  function comparableAmounts(left, right) {
+    if (!left || !right || normalize(left.unit) !== normalize(right.unit)) return false;
+    if (left.unitSource !== 'unknown' && right.unitSource !== 'unknown') return true;
+    return !!left.measureKind && left.measureKind === right.measureKind;
+  }
+
+  function oneAmount(values) {
+    if (!values || values.size !== 1) return null;
+    return values.values().next().value;
+  }
+
+  function amountLabel(values) {
+    if (!values || !values.size) return '—';
+    return Array.from(values.values()).map(amount =>
+      formatQty(amount.value) + ' ' + escapeHtml(amount.unit)
+    ).join(' / ');
+  }
+
+  function analyzeStages(sheets) {
+    const candidates = (sheets || []).map(stageCandidates).filter(Boolean);
+    if (!candidates.length) return { stages: [], parts: [], sources: [] };
+    candidates.sort((left, right) => right.score - left.score);
+    const pairedSource = candidates.find(source => Object.keys(source.stageCols).length > 1);
+    const selected = {};
+    if (pairedSource) {
+      Object.keys(pairedSource.stageCols).forEach(key => { selected[key] = pairedSource; });
+    }
+    candidates.forEach(source => {
+      Object.keys(source.stageCols).forEach(key => {
+        if (!selected[key]) selected[key] = source;
+      });
+    });
+
+    const operations = STAGE_OPERATIONS.concat(GENERIC_PRODUCTION)
+      .filter(operation => selected[operation.key]);
+    const parts = new Map();
+    const ensurePart = (source, row, key) => {
+      let part = parts.get(key);
+      if (!part) {
+        part = {
+          customer: source.keyCols.customer >= 0 ? row[source.keyCols.customer] : '',
+          partNo: row[source.keyCols.part],
+          partName: source.partNameIndex >= 0 ? row[source.partNameIndex] : '',
+          stages: {},
+          target: null
+        };
+        parts.set(key, part);
+      } else if (!part.partName && source.partNameIndex >= 0) {
+        part.partName = row[source.partNameIndex];
+      }
+      return part;
+    };
+
+    Object.keys(selected).forEach(key => {
+      const source = selected[key];
+      const field = source.stageCols[key];
+      source.sheet.rows.forEach(row => {
+        const partKey = keyFor(row, source.keyCols.customer, source.keyCols.part);
+        if (!partKey) return;
+        const amount = amountForRow(row, field, source);
+        if (!amount) return;
+        const part = ensurePart(source, row, partKey);
+        if (!part.stages[key]) part.stages[key] = new Map();
+        addStageAmount(part.stages, key, amount);
+      });
+    });
+
+    const targetSource = pairedSource && stageHeaders(pairedSource.sheet).some(stageTargetHeader)
+      ? pairedSource : candidates.find(source =>
+      stageHeaders(source.sheet).some(stageTargetHeader)
+    );
+    if (targetSource) {
+      const targetIndex = stageHeaders(targetSource.sheet).findIndex(stageTargetHeader);
+      if (targetIndex >= 0 && targetSource.sheet.cols[targetIndex] &&
+        targetSource.sheet.cols[targetIndex].t === 'num') {
+        const field = { index: targetIndex, header: stageHeaders(targetSource.sheet)[targetIndex] };
+        targetSource.sheet.rows.forEach(row => {
+          const partKey = keyFor(row, targetSource.keyCols.customer, targetSource.keyCols.part);
+          if (!partKey) return;
+          const amount = amountForRow(row, field, targetSource);
+          if (!amount) return;
+          const part = ensurePart(targetSource, row, partKey);
+          if (!part.target) part.target = new Map();
+          addStageAmount(part, 'target', amount);
+        });
+      }
+    }
+
+    return {
+      stages: operations.map(operation => ({
+        key: operation.key,
+        label: operation.label,
+        header: selected[operation.key].stageCols[operation.key].header,
+        sheet: selected[operation.key].sheet.name
+      })),
+      parts: Array.from(parts.values()).filter(part => Object.keys(part.stages).length),
+      sources: Array.from(new Set(Object.keys(selected).map(key =>
+        selected[key].sheet.name
+      )))
+    };
+  }
+
+  function renderStages(sheets, workbookName) {
+    const analysis = analyzeStages(sheets);
+    if (!analysis.stages.length || !analysis.parts.length) return '';
+    const extrusion = analysis.stages.find(stage => stage.key === 'extrusion');
+    const vulcanizer = analysis.stages.find(stage => stage.key === 'vulcanizer');
+    const comparablePairs = [];
+    analysis.parts.forEach(part => {
+      const ext = extrusion ? oneAmount(part.stages[extrusion.key]) : null;
+      const vul = vulcanizer ? oneAmount(part.stages[vulcanizer.key]) : null;
+      if (ext && vul && comparableAmounts(ext, vul)) {
+        comparablePairs.push({ ext: ext.value, vul: vul.value, unit: ext.unit });
+      }
+    });
+    const totalByStage = stage => {
+      const byUnit = new Map();
+      analysis.parts.forEach(part => {
+        const values = part.stages[stage.key];
+        if (!values) return;
+        values.forEach(amount => {
+          const key = normalize(amount.unit) || 'workbookunits';
+          const current = byUnit.get(key);
+          if (current) current.value += amount.value;
+          else byUnit.set(key, { value: amount.value, unit: amount.unit });
+        });
+      });
+      return amountLabel(byUnit);
+    };
+    const stageCards = analysis.stages.map(stage =>
+      '<div class="card kpi"><div class="n">' + escapeHtml(stage.label) + ' output</div><div class="v">' +
+      totalByStage(stage) + '</div><div class="n">' + escapeHtml(stage.sheet + ' · ' + stage.header) + '</div></div>'
+    ).join('');
+    let gapCard = '';
+    if (extrusion && vulcanizer) {
+      if (comparablePairs.length) {
+        const gapByUnit = new Map();
+        comparablePairs.forEach(pair => {
+          const unitKey = normalize(pair.unit) || 'workbookunits';
+          const current = gapByUnit.get(unitKey);
+          if (current) current.value += Math.max(pair.ext - pair.vul, 0);
+          else gapByUnit.set(unitKey, {
+            value: Math.max(pair.ext - pair.vul, 0),
+            unit: pair.unit
+          });
+        });
+        const behindCount = comparablePairs.filter(pair => pair.ext > pair.vul).length;
+        gapCard = '<div class="card kpi"><div class="n">Extrusion ahead of Vulcanizer</div><div class="v">' +
+          amountLabel(gapByUnit) +
+          '</div><div class="n">' + behindCount + ' parts have a positive stage gap; units match</div></div>';
+      } else {
+        gapCard = '<div class="card kpi"><div class="n">Extrusion / Vulcanizer gap</div><div class="v">Not comparable</div><div class="n">Matching per-part units were not available</div></div>';
+      }
+    }
+    const rows = analysis.parts.map(part => {
+      const target = part.target ? amountLabel(part.target) : '—';
+      const extAmount = extrusion ? oneAmount(part.stages[extrusion.key]) : null;
+      const vulAmount = vulcanizer ? oneAmount(part.stages[vulcanizer.key]) : null;
+      let stageGap = '—';
+      if (extAmount && vulAmount && comparableAmounts(extAmount, vulAmount)) {
+        const difference = Math.abs(extAmount.value - vulAmount.value);
+        stageGap = difference === 0 ? 'In line' :
+          (extAmount.value > vulAmount.value ? 'Extrusion ahead by ' : 'Vulcanizer ahead by ') +
+          formatQty(difference) + ' ' + escapeHtml(extAmount.unit);
+      }
+      const shortfall = analysis.stages.map(stage => {
+        const actual = oneAmount(part.stages[stage.key]);
+        const plan = oneAmount(part.target);
+        if (!actual || !plan || !comparableAmounts(actual, plan) || actual.value >= plan.value) return '';
+        return stage.label + ': ' + formatQty(plan.value - actual.value) + ' ' + escapeHtml(actual.unit);
+      }).filter(Boolean).join('; ') || '—';
+      return '<tr><td>' + escapeHtml(part.customer || '—') + '</td><td>' +
+        escapeHtml(part.partNo) + '<div class="sm">' + escapeHtml(part.partName || '') + '</div></td>' +
+        '<td>' + target + '</td>' +
+        analysis.stages.map(stage => '<td>' + amountLabel(part.stages[stage.key]) + '</td>').join('') +
+        (extrusion && vulcanizer ? '<td>' + stageGap + '</td>' : '') +
+        '<td>' + shortfall + '</td></tr>';
+    }).join('');
+    const headers = analysis.stages.map(stage => '<th>' + escapeHtml(stage.label + ' · ' + stage.header) + '</th>').join('');
+    return '<section class="production-stages">' +
+      '<div class="card"><div class="eyebrow">Workbook-based stage tracking</div><h2>Production Stages</h2>' +
+      '<div class="sm">' + escapeHtml(workbookName || 'Current workbook') + ' · source sheets: ' +
+      escapeHtml(analysis.sources.join(', ')) + '</div></div>' +
+      '<div class="grid g4" style="margin:12px 0">' +
+      '<div class="card kpi"><div class="n">Parts with stage data</div><div class="v">' + analysis.parts.length +
+      '</div><div class="n">Matched using customer and part number where available</div></div>' +
+      stageCards + gapCard + '</div>' +
+      '<div class="sm">Stage quantities come from the best-matching part-level production columns. A stage gap or target shortfall is shown only when the compared quantities have compatible units; totals in different units are kept separate.</div>' +
+      '<div class="tw"><table><thead><tr><th>Customer</th><th>Part No. / Name</th><th>Schedule / target</th>' +
+      headers + (extrusion && vulcanizer ? '<th>Stage difference (direction shown)</th>' : '') +
+      '<th>Below target (comparable units only)</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<details class="card"><summary>How stage differences are calculated</summary><p class="sm">Rows are matched by customer and part number. When a sheet contains multiple stage columns, its part-level figures are preferred so separate reports are not added together twice. Extrusion ahead of Vulcanizer = Extrusion quantity minus Vulcanizer quantity, floored at zero. Below target = schedule/target minus stage output, floored at zero. These comparisons are omitted when units differ or are not sufficiently identified. No capacity, cycle time, yield, or production target is invented.</p></details>' +
+      '</section>';
+  }
+
   function render(sheets, criticalOnly, workbookName) {
     if (!Array.isArray(sheets) || !sheets.length) return '';
     const summary = findSummary(sheets);
@@ -897,7 +1212,13 @@
 
   global.JayshreeProductionRisk = {
     hasParts: sheets => !!findSummary(sheets || []),
-    renderCritical: (sheets, workbookName) => render(sheets, true, workbookName)
+    hasStageData: sheets => {
+      const analysis = analyzeStages(sheets);
+      return !!analysis.stages.length && !!analysis.parts.length;
+    },
+    renderCritical: (sheets, workbookName) => render(sheets, true, workbookName),
+    renderStages: (sheets, workbookName) => renderStages(sheets, workbookName),
+    analyzeStages: analyzeStages
   };
 
   if (typeof document !== 'undefined') {

@@ -164,7 +164,7 @@ details.card>summary{cursor:pointer;font-weight:700;list-style:none}details.card
 
 <div id="app" hidden>
 <header><div class="brand"><svg width="30" height="30" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#fff" fill-opacity=".16"/><rect x="9" y="21" width="5" height="10" rx="1.5" fill="#fff"/><rect x="17.5" y="14" width="5" height="17" rx="1.5" fill="#f2a20c"/><rect x="26" y="8" width="5" height="23" rx="1.5" fill="#fff"/></svg><b>Jayshree Analytics Hub</b></div>
-<nav><button data-v="up" class="on">Upload &amp; analyze</button><button data-v="dash">Dashboard</button><button data-v="crit" id="critical-nav" hidden>Critical Parts</button><button data-v="prof">My profile</button><button data-v="adm" id="admb">Admin</button></nav>
+<nav><button data-v="up" class="on">Upload &amp; analyze</button><button data-v="dash">Dashboard</button><button data-v="crit" id="critical-nav" hidden>Critical Parts</button><button data-v="stages" id="stages-nav" hidden>Production Stages</button><button data-v="prof">My profile</button><button data-v="adm" id="admb">Admin</button></nav>
 <span class="mu" id="who" style="color:var(--hdt)"></span><button class="btn ghost" id="thm" title="Switch light / dark theme">Theme</button><button class="btn ghost" id="out">Log out</button></header>
 <main>
 <section id="up">
@@ -181,6 +181,7 @@ details.card>summary{cursor:pointer;font-weight:700;list-style:none}details.card
 <div class="card"><h3>Cleaned data preview</h3><div class="tw" id="pv"></div></div>
 </section>
 <section id="crit" hidden><div id="critical-content"></div></section>
+<section id="stages" hidden><div id="stages-content"></div></section>
 <section id="prof" hidden>
 <div class="card"><h2>My profile</h2><div class="mu" id="pf-user"></div></div>
 <div class="card"><h3>Email and mobile number</h3><div class="mu">Verified with Google and an SMS OTP. They are used to sign in and to recover your password.</div>
@@ -317,7 +318,7 @@ $('#kb').onclick=async()=>{note('#ke','');if($('#kp').value!==$('#kp2').value)re
  try{await jpost('/api/forgot',{username:$('#ku').value.trim(),key:$('#kk').value,new:$('#kp').value});note('#ke','Password saved. Taking you to sign in\u2026',1);setTimeout(()=>{view('lf');note('#le','Password changed. Please sign in.',1)},1400)}catch(e){note('#ke',e.message)}busy($('#kb'),0)};
 
 /* ---------- navigation ---------- */
-function show(v){['up','dash','crit','adm','prof'].forEach(x=>$('#'+x).hidden=x!==v);document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));if(v==='adm')renderAdmin();if(v==='prof')renderProfile();if(v==='dash'&&cur)renderDash();if(v==='crit'&&sheets.length)renderCriticalPage()}
+function show(v){['up','dash','crit','stages','adm','prof'].forEach(x=>$('#'+x).hidden=x!==v);document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));if(v==='adm')renderAdmin();if(v==='prof')renderProfile();if(v==='dash'&&cur)renderDash();if(v==='crit'&&sheets.length)renderCriticalPage();if(v==='stages'&&sheets.length)renderStagesPage()}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.v));
 
 /* ---------- my profile ---------- */
@@ -415,13 +416,21 @@ let tab='ov',fname='',shown=100;
 const chartTypeKey=(view,p)=>JSON.stringify([view,p.sheet,p.title]);
 const _ps=parseSheet;parseSheet=function(n,ws){
  const s=_ps(n,ws);let err=0;for(const k in ws){if(k[0]!=='!'&&ws[k]&&ws[k].t==='e')err++}s.err=err;
- try{const d=XLSX.utils.decode_range(ws['!ref']||'A1');const top=XLSX.utils.sheet_to_json(ws,{header:1,defval:null,blankrows:false,range:{s:d.s,e:{r:Math.min(d.s.r+6,d.e.r),c:d.e.c}}});
-  for(const r of top){if(r.some(v=>typeof v==='string'&&v.trim()===s.head[0]))break;const f=r.filter(v=>v!==null&&v!=='');if(f.length&&f.length<=2&&typeof f[0]==='string'&&f[0].length>6&&!s.head.includes(f[0])){s.title=f[0];break}}}catch(e){}
+ try{const d=XLSX.utils.decode_range(ws['!ref']||'A1');const top=XLSX.utils.sheet_to_json(ws,{header:1,defval:null,blankrows:false,range:{s:{r:d.s.r,c:0},e:{r:Math.min(d.s.r+6,d.e.r),c:d.e.c}}});
+  for(const r of top){if(r.some(v=>typeof v==='string'&&v.trim()===s.head[0]))break;const f=r.filter(v=>v!==null&&v!=='');if(f.length&&f.length<=2&&typeof f[0]==='string'&&f[0].length>6&&!s.head.includes(f[0])){s.title=f[0];break}}
+  const names=new Set(s.head.filter(v=>!/^Column \d+$/.test(v)).map(v=>v.replace(/ \d+$/,'')));let hi=-1,score=0;
+  top.forEach((r,ri)=>{let matches=0;r.forEach(v=>{if(typeof v==='string'&&names.has(v.trim()))matches++});if(matches>score){score=matches;hi=ri}});
+  const rawHead=hi>=0?top[hi]:[],sub=hi>=0?top[hi+1]||[]:[],subText=sub.filter(v=>typeof v==='string'&&v.trim()).length,hasPartNo=sub.some(v=>typeof v==='string'&&/part\s*(?:no|number|code)/i.test(v)),used=[],rawIndexes=[];
+  s.head.forEach(h=>{const placeholder=h.match(/^Column (\d+)$/);if(placeholder){rawIndexes.push(+placeholder[1]-1);return}const base=h.replace(/ \d+$/,'');let i=rawHead.findIndex((v,j)=>!used[j]&&typeof v==='string'&&v.trim()===h);if(i<0)i=rawHead.findIndex((v,j)=>!used[j]&&typeof v==='string'&&v.trim()===base);if(i>=0)used[i]=true;rawIndexes.push(i)});
+  if(hi>=0&&(hasPartNo||(s.head.filter(v=>/^Column \d+$/.test(v)).length>=3&&subText>=3)))s.stageHeaders=s.head.map((h,i)=>{const v=rawIndexes[i]>=0?sub[rawIndexes[i]]:null;if(typeof v!=='string'||!v.trim())return h;return /^Column \d+$/.test(h)?v.trim():h+' '+v.trim()})
+ }catch(e){}
  const nc=s.cols.map((c,i)=>c.t==='num'?i:-1).filter(i=>i>=0);s.ph=nc.length>=2?s.rows.filter(r=>nc.every(i=>!r[i])).length:0;
  return s};
 function refreshCriticalNav(){const button=$('#critical-nav');if(button)button.hidden=!(window.JayshreeProductionRisk&&window.JayshreeProductionRisk.hasParts(sheets))}
 function renderCriticalPage(){if(!window.JayshreeProductionRisk||!window.JayshreeProductionRisk.hasParts(sheets))return;$('#critical-content').innerHTML=window.JayshreeProductionRisk.renderCritical(sheets,fname)}
-const _ru=renderUp;renderUp=function(f){tab='ov';fname=f;shown=100;refreshCriticalNav();_ru(f);$('#ur').querySelectorAll('[data-o]').forEach(b=>b.onclick=()=>{tab=+b.dataset.o;cur=sheets[tab];shown=100;show('dash')})};
+function refreshStagesNav(){const button=$('#stages-nav');if(button)button.hidden=!(window.JayshreeProductionRisk&&window.JayshreeProductionRisk.hasStageData(sheets))}
+function renderStagesPage(){if(!window.JayshreeProductionRisk||!window.JayshreeProductionRisk.hasStageData(sheets))return;$('#stages-content').innerHTML=window.JayshreeProductionRisk.renderStages(sheets,fname)}
+const _ru=renderUp;renderUp=function(f){tab='ov';fname=f;shown=100;refreshCriticalNav();refreshStagesNav();_ru(f);$('#ur').querySelectorAll('[data-o]').forEach(b=>b.onclick=()=>{tab=+b.dataset.o;cur=sheets[tab];shown=100;show('dash')})};
 const dateKey=d=>{const x=new Date(+d+3e5);return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0')};function aggM(s,kc,mcs,top){const ki=s.cols.indexOf(kc),mi=mcs.map(c=>s.cols.indexOf(c)),m=new Map(),isD=kc.t==='date';
  s.rows.forEach(r=>{let k=r[ki];if(k===null)return;if(isD){if(isNaN(+k))return;k=dateKey(k)}else k=String(k);
   let a=m.get(k);if(!a){a=mi.length?mi.map(()=>0):[0];m.set(k,a)}if(mi.length)mi.forEach((x,j)=>a[j]+=r[x]||0);else a[0]++});
@@ -509,7 +518,7 @@ async function serverDecrypt(buf,pw){const fd=new FormData();fd.append('file',ne
  return new Uint8Array(await r.arrayBuffer())}
 function askPw(msg){return new Promise(res=>{$('#ur').innerHTML=`<div class="card"><h2>Password required</h2><div class="mu">${esc(msg)}</div><div class="row" style="justify-content:flex-start;margin-top:10px"><input id="pw" type="password" placeholder="Workbook password" style="max-width:320px"><button class="btn" id="pk">Unlock</button><button class="btn" id="pc" style="background:var(--mu)">Cancel</button></div></div>`;$('#pw').focus();$('#pk').onclick=()=>res($('#pw').value);$('#pw').onkeydown=e=>{if(e.key==='Enter')res($('#pw').value)};$('#pc').onclick=()=>res(null)})}
 async function analyze(buf,name){
- charts.forEach(c=>c.destroy());charts=[];specs=[];sheets=[];cur=null;tab='ov';shown=100;chartTypes.clear();$('#dash').innerHTML='';$('#ur').innerHTML='';$('#critical-content').innerHTML='';$('#critical-nav').hidden=true;
+ charts.forEach(c=>c.destroy());charts=[];specs=[];sheets=[];cur=null;tab='ov';shown=100;chartTypes.clear();$('#dash').innerHTML='';$('#ur').innerHTML='';$('#critical-content').innerHTML='';$('#critical-nav').hidden=true;$('#stages-content').innerHTML='';$('#stages-nav').hidden=true;
  dz.classList.add('busy');st('Analyzing '+name+'\u2026');await new Promise(r=>setTimeout(r,40));
  try{
   if(isEnc(buf)){let msg='This workbook is password-protected. Enter the password to open it. The password is sent only to your own server to open the file. It is not saved.';
