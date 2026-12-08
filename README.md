@@ -10,7 +10,9 @@ An optional, separate Production Risk & Planning panel also appears when the wor
 has recognizable part schedule and completion fields.
 An optional **Production Stages** view detects part-level process outputs, including
 Extrusion and Vulcanizer, matches the same part across stages, and compares quantities
-only when their units are compatible.
+only when their units are compatible. It also shows schedule, completion, unit-safe
+adherence and remaining quantities, workbook days of cover and reason/evidence, with
+part-level search for easier planning.
 
 Runs on any computer, serves everyone on your WiFi/LAN, and needs **no internet** after install.
 

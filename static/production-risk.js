@@ -745,7 +745,8 @@
           partNo: row[source.keyCols.part],
           partName: source.partNameIndex >= 0 ? row[source.partNameIndex] : '',
           stages: {},
-          target: null
+          target: null,
+          shortageReasons: []
         };
         parts.set(key, part);
       } else if (!part.partName && source.partNameIndex >= 0) {
@@ -788,6 +789,61 @@
         });
       }
     }
+
+    const summary = findSummary(sheets || []);
+    const signalIndex = buildSourceSignalIndex(sheets || []);
+    if (summary) {
+      const summarySource = {
+        sheet: summary,
+        keyCols: rowKeyCols(summary),
+        unitIndex: summary.head.findIndex(header => UNIT_COLUMN.test(String(header || '').trim()))
+      };
+      const scheduleIndex = column(summary, SCHEDULE_COLUMN);
+      const completionIndex = column(summary, COMPLETION_COLUMN);
+      const daysIndex = column(summary, /days? (?:to|of) cover/i);
+      const reasonIndex = column(summary, /reason of shortage|reson of shortage|critical reason/i);
+      summary.rows.forEach(row => {
+        const key = keyFor(row, summarySource.keyCols.customer, summarySource.keyCols.part);
+        const part = parts.get(key);
+        if (!part) return;
+        [
+          { key: 'schedule', index: scheduleIndex },
+          { key: 'completion', index: completionIndex }
+        ].forEach(item => {
+          if (item.index < 0 || !summary.cols[item.index] || summary.cols[item.index].t !== 'num') return;
+          const amount = amountForRow(row, {
+            index: item.index,
+            header: summary.head[item.index]
+          }, summarySource);
+          if (!amount) return;
+          if (!part[item.key]) part[item.key] = new Map();
+          addStageAmount(part, item.key, amount);
+        });
+        if (daysIndex >= 0 && part.daysCover == null) {
+          part.daysCover = number(row[daysIndex]);
+        }
+        if (reasonIndex >= 0) {
+          const reason = String(row[reasonIndex] == null ? '' : row[reasonIndex]).trim();
+          if (reason && !part.shortageReasons.includes(reason)) part.shortageReasons.push(reason);
+        }
+      });
+    }
+    (sheets || []).forEach(sheet => {
+      const daysIndex = column(sheet, /days? (?:to|of) cover/i);
+      if (daysIndex < 0) return;
+      const keyCols = rowKeyCols(sheet);
+      sheet.rows.forEach(row => {
+        const part = parts.get(keyFor(row, keyCols.customer, keyCols.part));
+        if (!part || part.daysCover != null) return;
+        part.daysCover = number(row[daysIndex]);
+      });
+    });
+    parts.forEach(part => {
+      const facts = sourceFactsFor(signalIndex, part.customer, part.partNo);
+      part.sourceSignals = facts.signals;
+      part.sourceMetrics = facts.metrics;
+      part.sourceDates = facts.dates;
+    });
 
     return {
       stages: operations.map(operation => ({
@@ -856,7 +912,20 @@
       }
     }
     const rows = analysis.parts.map(part => {
-      const target = part.target ? amountLabel(part.target) : '—';
+      const schedule = part.schedule && part.schedule.size ? part.schedule : part.target;
+      const scheduleAmount = oneAmount(schedule);
+      const completionAmount = oneAmount(part.completion);
+      const scheduleText = schedule ? amountLabel(schedule) : '—';
+      const completionText = part.completion ? amountLabel(part.completion) : '—';
+      const comparableSchedule = scheduleAmount && completionAmount &&
+        comparableAmounts(scheduleAmount, completionAmount);
+      const remaining = comparableSchedule
+        ? formatQty(Math.max(scheduleAmount.value - completionAmount.value, 0)) +
+          ' ' + escapeHtml(scheduleAmount.unit)
+        : '—';
+      const adherence = comparableSchedule && scheduleAmount.value > 0
+        ? formatQty(completionAmount.value / scheduleAmount.value * 100) + '%'
+        : '—';
       const extAmount = extrusion ? oneAmount(part.stages[extrusion.key]) : null;
       const vulAmount = vulcanizer ? oneAmount(part.stages[vulcanizer.key]) : null;
       let stageGap = '—';
@@ -868,16 +937,40 @@
       }
       const shortfall = analysis.stages.map(stage => {
         const actual = oneAmount(part.stages[stage.key]);
-        const plan = oneAmount(part.target);
+        const plan = oneAmount(schedule);
         if (!actual || !plan || !comparableAmounts(actual, plan) || actual.value >= plan.value) return '';
         return stage.label + ': ' + formatQty(plan.value - actual.value) + ' ' + escapeHtml(actual.unit);
       }).filter(Boolean).join('; ') || '—';
-      return '<tr><td>' + escapeHtml(part.customer || '—') + '</td><td>' +
+      const summaryReasonKeys = new Set((part.shortageReasons || []).map(normalize));
+      const evidenceSignals = (part.sourceSignals || []).filter(signal =>
+        !summaryReasonKeys.has(normalize(signal.value))
+      );
+      const reasonItems = (part.shortageReasons || []).slice();
+      if (part.daysCover != null && part.daysCover <= 3) {
+        reasonItems.push('Workbook days of cover: ' + formatQty(part.daysCover));
+      }
+      const reason = Array.from(new Set(reasonItems)).join('; ') || 'No explicit critical signal identified';
+      const evidence = sourceEvidenceText({
+        sourceSignals: evidenceSignals,
+        sourceMetrics: part.sourceMetrics || [],
+        sourceDates: part.sourceDates || []
+      });
+      const searchText = [
+        part.customer, part.partNo, part.partName, scheduleText, completionText,
+        adherence, remaining, part.daysCover, reason, evidence,
+        ...analysis.stages.map(stage => amountLabel(part.stages[stage.key]))
+      ].join(' ');
+      return '<tr data-production-stage-row data-search="' + escapeHtml(searchText) +
+        '"><td>' + escapeHtml(part.customer || '—') + '</td><td>' +
         escapeHtml(part.partNo) + '<div class="sm">' + escapeHtml(part.partName || '') + '</div></td>' +
-        '<td>' + target + '</td>' +
+        '<td>' + scheduleText + '</td><td>' + completionText + '</td><td>' + adherence +
+        '</td><td>' + remaining + '</td><td>' +
+        (part.daysCover == null ? '—' : formatQty(part.daysCover) + ' days') + '</td>' +
         analysis.stages.map(stage => '<td>' + amountLabel(part.stages[stage.key]) + '</td>').join('') +
         (extrusion && vulcanizer ? '<td>' + stageGap + '</td>' : '') +
-        '<td>' + shortfall + '</td></tr>';
+        '<td>' + shortfall + '</td><td>' + escapeHtml(reason) +
+        (evidence === '—' ? '' : '<div class="sm">' + escapeHtml(evidence) + '</div>') +
+        '</td></tr>';
     }).join('');
     const headers = analysis.stages.map(stage => '<th>' + escapeHtml(stage.label + ' · ' + stage.header) + '</th>').join('');
     return '<section class="production-stages">' +
@@ -889,9 +982,12 @@
       '</div><div class="n">Matched using customer and part number where available</div></div>' +
       stageCards + gapCard + '</div>' +
       '<div class="sm">Stage quantities come from the best-matching part-level production columns. A stage gap or target shortfall is shown only when the compared quantities have compatible units; totals in different units are kept separate.</div>' +
-      '<div class="tw"><table><thead><tr><th>Customer</th><th>Part No. / Name</th><th>Schedule / target</th>' +
+      '<div class="row" style="margin:10px 0"><input type="search" data-production-stages-search placeholder="Search customer, part, stage output, reason, or evidence..." aria-label="Search production stages" style="max-width:460px;width:100%">' +
+      '<span class="sm" data-production-stages-count>' + analysis.parts.length + ' parts</span></div>' +
+      '<div class="tw"><table><thead><tr><th>Customer</th><th>Part No. / Name</th><th>Total Schedule</th><th>Total Completion</th><th>Adherence %</th><th>Remaining</th><th>Days of cover</th>' +
       headers + (extrusion && vulcanizer ? '<th>Stage difference (direction shown)</th>' : '') +
-      '<th>Below target (comparable units only)</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<th>Below target (comparable units only)</th><th>Critical reason / workbook evidence</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<div class="sm" style="margin:8px 0">Adherence and Remaining are calculated only when schedule and completion units are compatible. Days of cover and reason/evidence are shown only when present in the workbook.</div>' +
       '<details class="card"><summary>How stage differences are calculated</summary><p class="sm">Rows are matched by customer and part number. When a sheet contains multiple stage columns, its part-level figures are preferred so separate reports are not added together twice. Extrusion ahead of Vulcanizer = Extrusion quantity minus Vulcanizer quantity, floored at zero. Below target = schedule/target minus stage output, floored at zero. These comparisons are omitted when units differ or are not sufficiently identified. No capacity, cycle time, yield, or production target is invented.</p></details>' +
       '</section>';
   }
@@ -1237,6 +1333,21 @@
         });
         const count = page.querySelector('[data-critical-parts-count]');
         if (count) count.textContent = visible + ' of ' + rows.length + ' critical parts';
+        return;
+      }
+      if (input && input.matches('[data-production-stages-search]')) {
+        const section = input.closest('.production-stages');
+        if (!section) return;
+        const query = normalize(input.value);
+        const rows = Array.from(section.querySelectorAll('[data-production-stage-row]'));
+        let visible = 0;
+        rows.forEach(row => {
+          const show = !query || normalize(row.getAttribute('data-search')).indexOf(query) >= 0;
+          row.hidden = !show;
+          if (show) visible += 1;
+        });
+        const count = section.querySelector('[data-production-stages-count]');
+        if (count) count.textContent = visible + ' of ' + rows.length + ' parts';
         return;
       }
       if (!input || !input.matches('[data-production-risk-search]')) return;
