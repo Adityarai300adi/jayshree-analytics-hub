@@ -16,9 +16,10 @@ per-stage output and quantity still needed to meet schedule. Generic overall Pro
 output is omitted when schedule/completion data already provides the actual; packing
 balance columns are not counted as production output. Schedule and completion columns from
 the same summary basis can be compared when their units are omitted. If schedule units are
-missing, a common unit is inferred only when every detected stage output on that same sheet
-explicitly uses it; the dashboard labels this inference for verification. Otherwise it avoids
-cross-unit calculations. Part-level search supports planning.
+missing, a common unit is inferred only from explicitly unit-labeled stage outputs on that
+same sheet, and only for those matching stages; the dashboard labels this inference for
+verification. Unlabeled production quantities are compared in workbook units, while explicit
+unit conflicts remain incomparable. Part-level search supports planning.
 
 Runs on any computer, serves everyone on your WiFi/LAN, and needs **no internet** after install.
 

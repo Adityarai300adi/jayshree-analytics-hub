@@ -684,7 +684,7 @@
       measureKind: headerUnit || rowUnit
         ? normalize(unit)
         : SCHEDULE_COLUMN.test(header) || COMPLETION_COLUMN.test(header)
-          ? 'production-quantity'
+          || STAGE_QUANTITY.test(header) ? 'production-quantity'
           : /\b(?:qty|quantity|pcs|pieces|nos|count)\b/i.test(header) ? 'quantity' : '',
       source: source.sheet.name
     };
@@ -841,38 +841,23 @@
       field: selected[key].stageCols[key],
       unit: explicitUnit(selected[key].stageCols[key].header)
     }));
-    const inferredStageUnit = unitBasisSheet && stageUnits.length &&
-      stageUnits.every(stage => stage.source.sheet === unitBasisSheet &&
-        stage.unit && normalize(stage.unit) === normalize(stageUnits[0].unit))
-      ? stageUnits[0].unit
-      : '';
     let unitInference = null;
-    if (inferredStageUnit) {
-      parts.forEach(part => {
-        const amounts = ['schedule', 'completion', 'target']
-          .flatMap(key => part[key] ? Array.from(part[key].values()) : []);
-        const conflictingUnit = amounts.some(amount =>
-          amount.unitSource !== 'unknown' &&
-          normalize(amount.unit) !== normalize(inferredStageUnit)
-        );
-        if (conflictingUnit) return;
-        ['schedule', 'completion', 'target'].forEach(key => {
-          const values = part[key];
-          if (!values || values.size !== 1) return;
-          const amount = values.values().next().value;
-          if (amount.unitSource !== 'unknown') return;
-          part[key] = new Map([[normalize(inferredStageUnit), {
-            ...amount,
-            unit: inferredStageUnit,
-            unitSource: 'inferred',
-            measureKind: normalize(inferredStageUnit)
-          }]]);
-          unitInference = {
-            unit: inferredStageUnit,
-            sheet: unitBasisSheet.name
-          };
-        });
-      });
+    const stageUnitsOnBasisSheet = stageUnits.filter(stage =>
+      stage.source.sheet === unitBasisSheet && stage.unit
+    );
+    const distinctBasisUnits = Array.from(new Set(
+      stageUnitsOnBasisSheet.map(stage => normalize(stage.unit))
+    ));
+    const hasUnknownSchedule = Array.from(parts.values()).some(part =>
+      ['schedule', 'target'].some(key => part[key] &&
+        Array.from(part[key].values()).some(amount => amount.unitSource === 'unknown')
+      )
+    );
+    if (unitBasisSheet && hasUnknownSchedule && distinctBasisUnits.length === 1) {
+      unitInference = {
+        unit: stageUnitsOnBasisSheet[0].unit,
+        sheet: unitBasisSheet.name
+      };
     }
     (sheets || []).forEach(sheet => {
       const daysIndex = column(sheet, /days? (?:to|of) cover/i);
@@ -982,10 +967,25 @@
     const stageNeedForPart = (stage, part) => {
       const schedule = oneAmount(scheduleFor(part));
       const actual = oneAmount(part.stages[stage.key]);
-      if (!schedule || !actual || !comparableAmounts(actual, schedule)) return null;
+      if (!schedule || !actual) return null;
+      let target = schedule;
+      if (!comparableAmounts(actual, target)) {
+        const canInferTargetUnit = target.unitSource === 'unknown' &&
+          actual.unitSource !== 'unknown' &&
+          analysis.unitInference &&
+          stage.sheet === analysis.unitInference.sheet &&
+          normalize(actual.unit) === normalize(analysis.unitInference.unit);
+        if (!canInferTargetUnit) return null;
+        target = {
+          ...target,
+          unit: actual.unit,
+          unitSource: 'inferred',
+          measureKind: normalize(actual.unit)
+        };
+      }
       return {
-        value: Math.max(schedule.value - actual.value, 0),
-        unit: schedule.unit
+        value: Math.max(target.value - actual.value, 0),
+        unit: target.unit
       };
     };
     const stageRequirements = new Map();
@@ -1031,10 +1031,10 @@
         ' not comparable</div></div>';
     }).join('');
     const unitNote = analysis.unitInference
-      ? 'Schedule/completion unit inferred as ' + analysis.unitInference.unit +
-        ' from the explicitly labeled stage outputs on ' + analysis.unitInference.sheet +
-        '; verify this inferred basis in the workbook.'
-      : 'When the workbook does not identify a compatible unit, stage shortfalls are not calculated rather than mixing unlike quantities.';
+      ? 'Unlabeled schedule targets for stages on ' + analysis.unitInference.sheet +
+        ' use the common explicit unit ' + analysis.unitInference.unit +
+        ' from that sheet (inferred; verify in the workbook). Unlabeled production quantities use workbook units.'
+      : 'Unlabeled production quantities use workbook units. Explicit unit conflicts are not compared.';
     const stageNeedText = (stage, part) => {
       const need = stageNeedForPart(stage, part);
       return need ? formatQty(need.value) + ' ' + escapeHtml(need.unit) : '—';

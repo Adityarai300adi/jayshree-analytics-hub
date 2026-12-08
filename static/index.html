@@ -708,18 +708,19 @@ function schedAct(s){const num=s.cols.filter(c=>c.t==='num'&&!JUNK.test(c.n)),ba
  return sc&&ac?{sc,ac}:null}
 function candidates(s){const out=[],base=/summ|overview|dashboard|kpi/i.test(s.name)?6:s.master?3:2,hf={};(s.hdrfig||[]).forEach(f=>hf[f.col]=f.value);
  (s.pairs||[]).forEach(p=>out.push({...figOf(p.label,p.value,p.uom),sh:s.name,score:p.src==='MIS table'?5:4}));
- s.cols.filter(c=>c.t==='num'&&c.n.length>2&&!JUNK.test(c.n)).forEach(c=>{const v=vs(s,c);if(!v.length)return;const sum=v.reduce((a,b)=>a+b,0),pct=PCT.test(c.n),hv=hf[c.n];
-  if(pct){if(hv!==undefined)out.push({...figOf(c.n,hv),sh:s.name,score:base+1});return}
+ s.cols.filter(c=>c.t==='num'&&c.n.length>2&&!JUNK.test(c.n)).forEach(c=>{const v=vs(s,c);if(!v.length)return;const sum=v.reduce((a,b)=>a+b,0),pct=PCT.test(c.n),hv=hf[c.n],stated=s.stated&&s.stated[c.n],hasStated=typeof stated==='number'&&Number.isFinite(stated);
+  if(pct){const total=hasStated?stated:hv;if(total!==undefined)out.push({...figOf(c.n,total),sh:s.name,score:base+1});return}
   if(AVG.test(c.n))return;
-  const k={...mk(cs(c.n),sum,unitOf(c.n)),sh:s.name,score:base};
-  if(hv&&Math.abs(hv-sum)>Math.max(1,Math.abs(hv)*.01)){k.u=k.u||'pcs';k.alt=fmt(hv,'c');k.altv=hv}
+  const total=hasStated?stated:sum,k={...mk(cs(c.n),total,unitOf(c.n)),sh:s.name,score:base};
+  if(hasStated&&Math.abs(stated-sum)>Math.max(1,Math.abs(stated)*.01)){k.alt=fmt(sum,k.t);k.altLabel='row sum';k.altType=k.t;k.altv=sum}
+  else if(!hasStated&&hv!==undefined&&Math.abs(hv-sum)>Math.max(1,Math.abs(hv)*.01)){k.u=k.u||'pcs';k.alt=fmt(hv,'c');k.altv=hv}
   out.push(k)});
  const p=schedAct(s);if(p){const a=vs(s,p.ac).reduce((x,y)=>x+y,0),b=vs(s,p.sc).reduce((x,y)=>x+y,0);
   if(b)out.push({...mk(cs(p.ac.n)+' vs schedule',a*100/b,'%'),sh:s.name,score:8});
   if(hf[p.ac.n]&&hf[p.sc.n])out.push({...mk(cs(p.ac.n)+' vs schedule (value)',hf[p.ac.n]*100/hf[p.sc.n],'%'),sh:s.name,score:8})}
  return out}
 function execSummary(list){const all=[];list.forEach(s=>all.push(...candidates(s)));
- const own=new Map();all.forEach(k=>{if(k.altv)own.set(Math.round(Math.abs(k.altv))+'c',k.score)});
+ const own=new Map();all.forEach(k=>{if(k.altv)own.set(Math.round(Math.abs(k.altv))+(k.altType||'c'),k.score)});
  const best=new Map();all.forEach(k=>{if(!k.v||(k.t==='p'&&Math.abs(k.v)<.05))return;if(!k.alt&&own.has(Math.round(Math.abs(k.v))+k.t)&&own.get(Math.round(Math.abs(k.v))+k.t)>=k.score)return;const key=Math.round(Math.abs(k.v))+k.t;const o=best.get(key);if(!o||k.score>o.score)best.set(key,k)});
  const secs=CATS.map(c=>({title:c[0],items:[]}));
  [...best.values()].forEach(k=>{const nm=k.n.toLowerCase(),i=CATS.findIndex(c=>c[1].test(nm)&&!c[2].test(nm));if(i>=0)secs[i].items.push(k)});
@@ -739,7 +740,7 @@ function execCharts(list){const out=[],add=p=>{if(p&&out.length<8&&!out.some(q=>
  const dt=list.find(s=>/down\s?time/i.test(s.name));if(dt)add(chartsBase(dt)[0]);
  if(out.length<4)list.forEach(x=>chartsOf(x).slice(0,2).forEach(add));
  return out}
-function kpiCard(q){return '<div class="card kpi"><div class="n">'+esc(q.n)+'</div><div class="v" data-v="'+(q.v??'')+'" data-t="'+esc(q.t)+'">'+fmt(q.v,q.t)+'</div><div class="n">'+esc([q.alt?q.alt+' value':'',q.u,q.sh].filter(Boolean).join(' \u00b7 '))+'</div></div>'}
+function kpiCard(q){return '<div class="card kpi"><div class="n">'+esc(q.n)+'</div><div class="v" data-v="'+(q.v??'')+'" data-t="'+esc(q.t)+'">'+fmt(q.v,q.t)+'</div><div class="n">'+esc([q.alt?q.alt+(q.altLabel?' '+q.altLabel:' value'):'',q.u,q.sh].filter(Boolean).join(' \u00b7 '))+'</div></div>'}
 function planActualPair(s){
  const known=schedAct(s);if(known)return{plan:known.sc,actual:known.ac,explicit:true};
  const nums=s.cols.filter(c=>c.t==='num'&&!JUNK.test(c.n)),plans=nums.filter(c=>PL.test(c.n)),actuals=nums.filter(c=>AC.test(c.n)&&!PL.test(c.n)),matches=[];
